@@ -2,6 +2,8 @@ package com.vaultgallery.app.ui.screens
 
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
@@ -109,6 +112,8 @@ fun DownloadScreen(
     onOpenCookieLogin: () -> Unit,
     onRefreshVersion: () -> Unit,
     onUpdateYtDlp: () -> Unit,
+    onRestoreBundledYtDlp: () -> Unit,
+    onImportCookiesFile: (String) -> Unit,
     onFetchPreview: (String) -> Unit,
     onClearPreview: () -> Unit,
     onEnqueueDownload: (
@@ -139,6 +144,18 @@ fun DownloadScreen(
         mutableStateOf(settings.downloadAutoEncrypt)
     }
     var showAdvancedDialog by remember { mutableStateOf(false) }
+
+    val importCookiesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            }.getOrNull()?.let { raw ->
+                onImportCookiesFile(raw)
+            }
+        }
+    }
 
     val (cookieCount, cookieDomains) = remember(settings.downloadCookiesText) {
         WebViewCookieExtractor.summarizeCookiesText(settings.downloadCookiesText)
@@ -559,13 +576,39 @@ fun DownloadScreen(
             onDismissRequest = { showAdvancedDialog = false },
             title = { Text("Seal 下载网络与高级配置") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                ) {
                     if (cookieCount > 0) {
                         Text(
                             text = "当前已加载 $cookieCount 条 Cookie（${cookieDomains.take(4).joinToString(", ")}）",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.synced,
                         )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        OutlinedButton(
+                            onClick = { importCookiesLauncher.launch(arrayOf("text/plain", "*/*")) },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                        ) {
+                            Text("导入 cookies.txt", fontSize = 11.sp, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onRestoreBundledYtDlp()
+                                showAdvancedDialog = false
+                            },
+                            enabled = !isUpdatingYtDlp,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                        ) {
+                            Text("恢复抖音修复内核", fontSize = 11.sp, maxLines = 1)
+                        }
                     }
                     OutlinedTextField(
                         value = proxyDraft,

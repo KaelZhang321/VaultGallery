@@ -2,6 +2,7 @@ package com.vaultgallery.app.download
 
 import android.content.Context
 import android.util.Log
+import com.vaultgallery.app.R
 import com.vaultgallery.app.cloud.VaultSyncManager
 import com.vaultgallery.app.crypto.VaultMode
 import com.vaultgallery.app.crypto.VaultSession
@@ -135,7 +136,7 @@ private data class RawYtDlpFormat(
  * Pure URL extractor modeled after Seal's `matchUrlFromSharedText`.
  */
 object UrlExtractor {
-    private val URL_REGEX = Regex("""https?://[^\s\u3000"'<>()\[\]{}，。！？、；：（）【】《》]+""", RegexOption.IGNORE_CASE)
+    private val URL_REGEX = Regex("""https?://[^\s"'<>()\[\]{}\u0080-\uFFFF]+""", RegexOption.IGNORE_CASE)
 
     fun extractUrls(rawText: String): List<String> {
         if (rawText.isBlank()) return emptyList()
@@ -222,10 +223,11 @@ class VaultDownloadManager(
         initMutex.withLock {
             if (engineInitialized) return@withContext Result.success(Unit)
             runCatching {
+                syncBundledYtDlpIfNeeded()
                 YoutubeDL.getInstance().init(context)
                 FFmpeg.getInstance().init(context)
                 engineInitialized = true
-                _ytDlpVersion.value = runCatching { YoutubeDL.getInstance().version(context) }.getOrNull()
+                _ytDlpVersion.value = formatCurrentVersionLabel()
             }
         }
     }
@@ -233,9 +235,67 @@ class VaultDownloadManager(
     fun refreshVersionAsync() {
         scope.launch {
             if (ensureInitialized().isSuccess) {
-                _ytDlpVersion.value = runCatching { YoutubeDL.getInstance().version(context) }.getOrNull()
+                _ytDlpVersion.value = formatCurrentVersionLabel()
             }
         }
+    }
+
+    /**
+     * `youtubedl-android` only extracts `R.raw.ytdlp` when the target file does not yet exist.
+     * On app upgrades, remove any older extracted binary when our bundled Douyin-fixed yt-dlp
+     * stamp changes so `YoutubeDL.init()` unpacks the patched binary immediately.
+     */
+    private fun syncBundledYtDlpIfNeeded() {
+        val ytdlpDir = File(File(context.noBackupFilesDir, "youtubedl-android"), "yt-dlp")
+        val ytdlpBin = File(ytdlpDir, "yt-dlp")
+        val stampFile = File(ytdlpDir, BUNDLED_STAMP_FILE)
+        val currentStamp = runCatching { stampFile.takeIf { it.isFile }?.readText()?.trim() }.getOrNull()
+        if (currentStamp != BUNDLED_YTDLP_STAMP) {
+            if (ytdlpBin.exists()) {
+                runCatching { ytdlpBin.delete() }
+            }
+            ytdlpDir.mkdirs()
+            runCatching { stampFile.writeText(BUNDLED_YTDLP_STAMP) }
+        }
+    }
+
+    /**
+     * Restores the bundled yt-dlp binary (with Douyin PR #17826 & short-link fix) directly
+     * from `R.raw.ytdlp`, useful if an upstream update regresses Douyin extraction.
+     */
+    suspend fun restoreBundledYtDlp(): Result<String> = withContext(Dispatchers.IO) {
+        _isUpdatingEngine.value = true
+        try {
+            ensureInitialized().getOrThrow()
+            val ytdlpDir = File(File(context.noBackupFilesDir, "youtubedl-android"), "yt-dlp").apply { mkdirs() }
+            val ytdlpBin = File(ytdlpDir, "yt-dlp")
+            val tmpFile = File(ytdlpDir, "yt-dlp.tmp")
+            context.resources.openRawResource(R.raw.ytdlp).use { input ->
+                tmpFile.outputStream().use { output -> input.copyTo(output) }
+            }
+            tmpFile.setExecutable(true, false)
+            if (ytdlpBin.exists()) ytdlpBin.delete()
+            if (!tmpFile.renameTo(ytdlpBin)) {
+                tmpFile.copyTo(ytdlpBin, overwrite = true)
+                tmpFile.delete()
+            }
+            ytdlpBin.setExecutable(true, false)
+            File(ytdlpDir, BUNDLED_STAMP_FILE).writeText(BUNDLED_YTDLP_STAMP)
+            val ver = formatCurrentVersionLabel()
+            _ytDlpVersion.value = ver
+            Result.success("已恢复内置抖音修复版内核 ($ver)")
+        } catch (t: Throwable) {
+            Result.failure(t)
+        } finally {
+            _isUpdatingEngine.value = false
+        }
+    }
+
+    private fun formatCurrentVersionLabel(): String? {
+        val raw = runCatching { YoutubeDL.getInstance().version(context) }.getOrNull() ?: return null
+        val stampFile = File(File(context.noBackupFilesDir, "youtubedl-android"), "yt-dlp/$BUNDLED_STAMP_FILE")
+        val isBundled = runCatching { stampFile.isFile && stampFile.readText().trim() == BUNDLED_YTDLP_STAMP }.getOrDefault(false)
+        return if (isBundled) "$raw (抖音修复版)" else raw
     }
 
     suspend fun updateYtDlp(): Result<String> = withContext(Dispatchers.IO) {
@@ -244,13 +304,17 @@ class VaultDownloadManager(
             ensureInitialized().getOrThrow()
             val status = YoutubeDL.getInstance().updateYoutubeDL(
                 context,
-                YoutubeDL.UpdateChannel._STABLE,
+                YoutubeDL.UpdateChannel._NIGHTLY,
             )
-            val newVersion = runCatching { YoutubeDL.getInstance().version(context) }.getOrNull()
+            if (status == YoutubeDL.UpdateStatus.DONE) {
+                val stampFile = File(File(context.noBackupFilesDir, "youtubedl-android"), "yt-dlp/$BUNDLED_STAMP_FILE")
+                runCatching { stampFile.writeText("upstream-nightly") }
+            }
+            val newVersion = formatCurrentVersionLabel()
             _ytDlpVersion.value = newVersion
             val msg = when (status) {
-                YoutubeDL.UpdateStatus.DONE -> "yt-dlp 已更新至最新 (${newVersion ?: "stable"})"
-                YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "yt-dlp 已是最新版本 (${newVersion ?: "stable"})"
+                YoutubeDL.UpdateStatus.DONE -> "yt-dlp 已更新至最新 Nightly (${newVersion ?: "nightly"})"
+                YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "yt-dlp 已是最新版本 (${newVersion ?: "latest"})"
                 else -> "yt-dlp 检查完成 (${newVersion ?: ""})"
             }
             Result.success(msg)
@@ -648,10 +712,11 @@ class VaultDownloadManager(
         if (cookiesText.isBlank()) return null
         return runCatching {
             val file = File(context.filesDir, "ytdlp_cookies.txt")
-            val content = if (cookiesText.trimStart().startsWith("# Netscape")) {
-                cookiesText.trim() + "\n"
+            val cleaned = cookiesText.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n').trim()
+            val content = if (cleaned.startsWith("# Netscape")) {
+                "$cleaned\n"
             } else {
-                WebViewCookieExtractor.NETSCAPE_HEADER + cookiesText.trim() + "\n"
+                WebViewCookieExtractor.NETSCAPE_HEADER + "$cleaned\n"
             }
             file.writeText(content)
             file
@@ -700,5 +765,7 @@ class VaultDownloadManager(
 
     companion object {
         private const val TAG = "VaultDownloadManager"
+        private const val BUNDLED_STAMP_FILE = ".vault_bundled_stamp"
+        private const val BUNDLED_YTDLP_STAMP = "2026.12.12-douyin-pr17826-v1"
     }
 }

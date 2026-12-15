@@ -35,6 +35,21 @@ class WebViewCookieExtractorTest {
     }
 
     @Test
+    fun parsesHttpOnlyBomCrlfFloatExpiryAndMergesImportedCookies() {
+        val existing = WebViewCookieExtractor.NETSCAPE_HEADER +
+            ".douyin.com\tTRUE\t/\tTRUE\t1799999999\tttwid\told_ttwid\n"
+        val imported = "\uFEFF# Netscape HTTP Cookie File\r\n" +
+            "#HttpOnly_.douyin.com\tTRUE\t/\tTRUE\t1800000000.5\tttwid\tfresh_ttwid\r\n" +
+            "#HttpOnly_.x.com\tTRUE\t/\tTRUE\t1800000000\tauth_token\tx_secret\n"
+
+        val merged = WebViewCookieExtractor.mergeNetscapeCookieTexts(existing, imported).getOrThrow()
+        assertEquals(2, merged.cookieCount)
+        assertEquals(listOf("douyin.com", "x.com"), merged.domains)
+        assertTrue(merged.netscapeContent.contains("#HttpOnly_.douyin.com\tTRUE\t/\tTRUE\t1800000000\tttwid\tfresh_ttwid\n"))
+        assertTrue(merged.netscapeContent.contains("#HttpOnly_.x.com\tTRUE\t/\tTRUE\t1800000000\tauth_token\tx_secret\n"))
+    }
+
+    @Test
     fun convertsChromeMicrosecondsToUnixEpochSeconds() {
         // 2026-01-01T00:00:00Z = 1767225600 Unix sec -> Chrome microsec = (1767225600 + 11644473600) * 1_000_000
         val chromeMicros = (1_767_225_600L + 11_644_473_600L) * 1_000_000L

@@ -565,6 +565,8 @@ class MainActivity : FragmentActivity() {
                                             onOpenCookieLogin = { openCookieLoginPage() },
                                             onRefreshVersion = { viewModel.refreshYtDlpVersion() },
                                             onUpdateYtDlp = { viewModel.updateYtDlpKernel() },
+                                            onRestoreBundledYtDlp = { viewModel.restoreBundledYtDlpKernel() },
+                                            onImportCookiesFile = { viewModel.importCookiesFileContent(it) },
                                             onFetchPreview = { viewModel.fetchVideoPreview(it) },
                                             onClearPreview = { viewModel.clearVideoPreview() },
                                             onEnqueueDownload = { text, quality, autoEnc, fmtId, title ->

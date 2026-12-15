@@ -1181,6 +1181,35 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun restoreBundledYtDlpKernel() {
+        viewModelScope.launch {
+            container.downloadManager.restoreBundledYtDlp()
+                .onSuccess { msg -> _events.emit(VaultUiEvent.ShowMessage(msg)) }
+                .onFailure { err -> _events.emit(VaultUiEvent.ShowMessage("恢复内核失败：${err.localizedMessage ?: "未知错误"}")) }
+        }
+    }
+
+    fun importCookiesFileContent(rawContent: String) {
+        viewModelScope.launch {
+            val existing = settings.value.downloadCookiesText
+            WebViewCookieExtractor.mergeNetscapeCookieTexts(existing, rawContent)
+                .onSuccess { summary ->
+                    container.preferences.setDownloadCookiesText(summary.netscapeContent)
+                    container.preferences.setDownloadCookiesEnabled(true)
+                    val sitePreview = summary.domains.take(3).joinToString(", ")
+                    _events.emit(
+                        VaultUiEvent.ShowMessage(
+                            "已导入并合并 ${summary.cookieCount} 条 Cookie" +
+                                if (sitePreview.isNotBlank()) "（$sitePreview）" else ""
+                        )
+                    )
+                }
+                .onFailure { err ->
+                    _events.emit(VaultUiEvent.ShowMessage("导入失败：${err.localizedMessage ?: "请确认是 Netscape 格式的 cookies.txt"}"))
+                }
+        }
+    }
+
     fun setDownloadQuality(quality: DownloadQualityPreset) {
         viewModelScope.launch { container.preferences.setDownloadQuality(quality.key) }
     }
