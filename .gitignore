@@ -1,0 +1,29 @@
+# Gradle & Build outputs
+.gradle/
+.kotlin/
+build/
+app/build/
+captures/
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+
+# Local machine & IDE configs
+local.properties
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+*.log
+
+# Signing keys & OAuth credentials (NEVER commit!)
+*.jks
+*.keystore
+keystore.properties
+google-services.json
+client_secret*.json
+*secret*.json
+ytdlp_cookies.txt
+cookies.txt

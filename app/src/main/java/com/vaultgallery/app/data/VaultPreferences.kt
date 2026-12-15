@@ -1,0 +1,515 @@
+package com.vaultgallery.app.data
+
+import android.content.Context
+import android.os.Environment
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+
+private val Context.vaultDataStore by preferencesDataStore(name = "vault_preferences")
+
+@Serializable
+data class VideoPlaybackPref(
+    val isLandscape: Boolean = false,
+    val resizeMode: Int = 0, // AspectRatioFrameLayout.RESIZE_MODE_FIT
+    val speed: Float = 1.0f,
+)
+
+@Serializable
+data class LocalPlaybackProgress(
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val lastPlayedAt: Long = 0L,
+)
+
+enum class GalleryLayoutMode(val label: String) {
+    VIDEO_LIST("宽屏列表"),
+    GRID_2("2列大图"),
+    GRID_3("3列紧凑"),
+}
+
+enum class ThemeMode(val label: String) {
+    SYSTEM("跟随系统"),
+    LIGHT("浅色模式"),
+    DARK("深色模式"),
+}
+
+enum class SubtitleSizePreset(val label: String, val fraction: Float) {
+    SMALL("小", 0.042f),
+    MEDIUM("中", 0.056f),
+    LARGE("大", 0.072f),
+    XLARGE("特大", 0.090f),
+}
+
+enum class SubtitleColorPreset(val label: String, val argb: Int) {
+    WHITE("白色", 0xFFFFFFFF.toInt()),
+    YELLOW("黄色", 0xFFFFE066.toInt()),
+    CYAN("亮青", 0xFF7DD3FC.toInt()),
+}
+
+enum class SubtitleBgPreset(val label: String, val argb: Int) {
+    NONE("无背景", 0x00000000),
+    SEMI_BLACK("半透明黑", 0x99000000.toInt()),
+    SOLID_BLACK("实色黑", 0xE6000000.toInt()),
+}
+
+data class VaultSettingsState(
+    val autoLockOnBackground: Boolean = true,
+    val backgroundLockGraceMinutes: Int = 5, // 0 = immediate, 1 / 5 / 10 / 30 min grace period
+    val flagSecureEnabled: Boolean = true,
+    val autoBackupEnabled: Boolean = true,
+    val wifiOnlyBackup: Boolean = true,
+    val driveConnected: Boolean = false,
+    val lastSyncTimestamp: Long = 0L,
+    // Player gesture preferences (Section 6 & 10.3)
+    val doubleTapSeekSeconds: Int = 10,
+    val longPressSpeed: Float = 2.0f,
+    val autoRotateVideo: Boolean = false,
+    val gestureBrightnessEnabled: Boolean = true,
+    val gestureVolumeEnabled: Boolean = true,
+    val gestureSeekEnabled: Boolean = true,
+    val gestureLongPressEnabled: Boolean = true,
+    val gestureHintSeen: Boolean = false,
+    // Subtitle styling preferences (Section 7.2)
+    val subtitleSize: SubtitleSizePreset = SubtitleSizePreset.MEDIUM,
+    val subtitleColor: SubtitleColorPreset = SubtitleColorPreset.WHITE,
+    val subtitleBg: SubtitleBgPreset = SubtitleBgPreset.SEMI_BLACK,
+    val subtitleOutlineEnabled: Boolean = true,
+    // Cloud streaming cache limit (MB)
+    val remoteCacheLimitMb: Int = 1024,
+    // Seal hidden folder integration
+    val sealDirectoryPath: String = defaultSealHiddenPath(),
+    val includeSealTmp: Boolean = true,
+    val deleteSealOriginalAfterImport: Boolean = false,
+    val favoriteSealPaths: Set<String> = emptySet(),
+    val sealBannerDismissedCount: Int = 0,
+    // TikTok Feed preferences
+    val feedShuffleMode: Boolean = false,
+    val feedAutoScrollNext: Boolean = false,
+    val feedFillScreen: Boolean = false,
+    // Built-in Seal/yt-dlp Downloader preferences
+    val downloadQuality: String = "BEST",
+    val downloadAutoEncrypt: Boolean = true,
+    val downloadCookiesEnabled: Boolean = true,
+    val downloadCookiesText: String = "",
+    val downloadUserAgent: String = "",
+    val downloadProxyUrl: String = "",
+    val downloadForceIpv4: Boolean = false,
+    val downloadConcurrentFragments: Int = 4,
+    val downloadUseArchive: Boolean = false,
+    val downloadCustomArgs: String = "",
+    // Appearance & Panic Lock sensors
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val layoutMode: GalleryLayoutMode = GalleryLayoutMode.VIDEO_LIST,
+    val panicShakeEnabled: Boolean = false,
+    val panicFlipFaceDownEnabled: Boolean = false,
+) {
+    companion object {
+        fun defaultSealHiddenPath(): String {
+            return File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                ".Seal",
+            ).absolutePath
+        }
+    }
+}
+
+class VaultPreferences(private val context: Context) {
+    private object Keys {
+        val AUTO_LOCK = booleanPreferencesKey("auto_lock_on_background")
+        val BACKGROUND_LOCK_GRACE_MIN = intPreferencesKey("background_lock_grace_minutes")
+        val FLAG_SECURE = booleanPreferencesKey("flag_secure_enabled")
+        val AUTO_BACKUP = booleanPreferencesKey("auto_backup_enabled")
+        val WIFI_ONLY = booleanPreferencesKey("wifi_only_backup")
+        val DRIVE_CONNECTED = booleanPreferencesKey("drive_connected")
+        val LAST_SYNC = longPreferencesKey("last_sync_timestamp")
+        val DOUBLE_TAP_SEEK_SEC = intPreferencesKey("double_tap_seek_seconds")
+        val LONG_PRESS_SPEED = floatPreferencesKey("long_press_speed")
+        val AUTO_ROTATE_VIDEO = booleanPreferencesKey("auto_rotate_video")
+        val GESTURE_BRIGHTNESS = booleanPreferencesKey("gesture_brightness_enabled")
+        val GESTURE_VOLUME = booleanPreferencesKey("gesture_volume_enabled")
+        val GESTURE_SEEK = booleanPreferencesKey("gesture_seek_enabled")
+        val GESTURE_LONG_PRESS = booleanPreferencesKey("gesture_long_press_enabled")
+        val GESTURE_HINT_SEEN = booleanPreferencesKey("gesture_hint_seen")
+        val SUBTITLE_SIZE = stringPreferencesKey("subtitle_size_preset")
+        val SUBTITLE_COLOR = stringPreferencesKey("subtitle_color_preset")
+        val SUBTITLE_BG = stringPreferencesKey("subtitle_bg_preset")
+        val SUBTITLE_OUTLINE = booleanPreferencesKey("subtitle_outline_enabled")
+        val REMOTE_CACHE_LIMIT_MB = intPreferencesKey("remote_cache_limit_mb")
+        val SEAL_DIR_PATH = stringPreferencesKey("seal_directory_path")
+        val INCLUDE_SEAL_TMP = booleanPreferencesKey("include_seal_tmp")
+        val DELETE_SEAL_AFTER_IMPORT = booleanPreferencesKey("delete_seal_after_import")
+        val FAVORITE_SEAL_PATHS = stringSetPreferencesKey("favorite_seal_paths")
+        val SEAL_BANNER_DISMISSED_COUNT = intPreferencesKey("seal_banner_dismissed_count")
+        val FEED_SHUFFLE_MODE = booleanPreferencesKey("feed_shuffle_mode")
+        val FEED_AUTO_SCROLL_NEXT = booleanPreferencesKey("feed_auto_scroll_next")
+        val FEED_FILL_SCREEN = booleanPreferencesKey("feed_fill_screen")
+        val DOWNLOAD_QUALITY = stringPreferencesKey("download_quality")
+        val DOWNLOAD_AUTO_ENCRYPT = booleanPreferencesKey("download_auto_encrypt_v2")
+        val PENDING_AUTO_ENCRYPT_PATHS = stringSetPreferencesKey("pending_auto_encrypt_paths")
+        val DOWNLOAD_COOKIES_ENABLED = booleanPreferencesKey("download_cookies_enabled")
+        val DOWNLOAD_COOKIES_TEXT = stringPreferencesKey("download_cookies_text")
+        val DOWNLOAD_USER_AGENT = stringPreferencesKey("download_user_agent")
+        val DOWNLOAD_PROXY_URL = stringPreferencesKey("download_proxy_url")
+        val DOWNLOAD_FORCE_IPV4 = booleanPreferencesKey("download_force_ipv4")
+        val DOWNLOAD_CONCURRENT_FRAGMENTS = intPreferencesKey("download_concurrent_fragments")
+        val DOWNLOAD_USE_ARCHIVE = booleanPreferencesKey("download_use_archive")
+        val DOWNLOAD_CUSTOM_ARGS = stringPreferencesKey("download_custom_args")
+        val LOCAL_PLAYBACK_PROGRESS = stringPreferencesKey("local_playback_progress_json")
+        val THEME_MODE = stringPreferencesKey("app_theme_mode")
+        val LAYOUT_MODE = stringPreferencesKey("gallery_layout_mode")
+        val PANIC_SHAKE = booleanPreferencesKey("panic_shake_enabled")
+        val PANIC_FLIP = booleanPreferencesKey("panic_flip_face_down_enabled")
+        val VIDEO_PLAYBACK_PREFS = stringPreferencesKey("video_playback_prefs_json")
+    }
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    val settingsFlow: Flow<VaultSettingsState> = context.vaultDataStore.data.map { prefs ->
+        val layout = prefs[Keys.LAYOUT_MODE]?.let {
+            runCatching { GalleryLayoutMode.valueOf(it) }.getOrNull()
+        } ?: GalleryLayoutMode.VIDEO_LIST
+        val theme = prefs[Keys.THEME_MODE]?.let {
+            runCatching { ThemeMode.valueOf(it) }.getOrNull()
+        } ?: ThemeMode.SYSTEM
+        val subSize = prefs[Keys.SUBTITLE_SIZE]?.let {
+            runCatching { SubtitleSizePreset.valueOf(it) }.getOrNull()
+        } ?: SubtitleSizePreset.MEDIUM
+        val subColor = prefs[Keys.SUBTITLE_COLOR]?.let {
+            runCatching { SubtitleColorPreset.valueOf(it) }.getOrNull()
+        } ?: SubtitleColorPreset.WHITE
+        val subBg = prefs[Keys.SUBTITLE_BG]?.let {
+            runCatching { SubtitleBgPreset.valueOf(it) }.getOrNull()
+        } ?: SubtitleBgPreset.SEMI_BLACK
+
+        VaultSettingsState(
+            autoLockOnBackground = prefs[Keys.AUTO_LOCK] ?: true,
+            backgroundLockGraceMinutes = prefs[Keys.BACKGROUND_LOCK_GRACE_MIN] ?: 5,
+            flagSecureEnabled = prefs[Keys.FLAG_SECURE] ?: true,
+            autoBackupEnabled = prefs[Keys.AUTO_BACKUP] ?: true,
+            wifiOnlyBackup = prefs[Keys.WIFI_ONLY] ?: true,
+            driveConnected = prefs[Keys.DRIVE_CONNECTED] ?: false,
+            lastSyncTimestamp = prefs[Keys.LAST_SYNC] ?: 0L,
+            doubleTapSeekSeconds = prefs[Keys.DOUBLE_TAP_SEEK_SEC] ?: 10,
+            longPressSpeed = prefs[Keys.LONG_PRESS_SPEED] ?: 2.0f,
+            autoRotateVideo = prefs[Keys.AUTO_ROTATE_VIDEO] ?: false,
+            gestureBrightnessEnabled = prefs[Keys.GESTURE_BRIGHTNESS] ?: true,
+            gestureVolumeEnabled = prefs[Keys.GESTURE_VOLUME] ?: true,
+            gestureSeekEnabled = prefs[Keys.GESTURE_SEEK] ?: true,
+            gestureLongPressEnabled = prefs[Keys.GESTURE_LONG_PRESS] ?: true,
+            gestureHintSeen = prefs[Keys.GESTURE_HINT_SEEN] ?: false,
+            subtitleSize = subSize,
+            subtitleColor = subColor,
+            subtitleBg = subBg,
+            subtitleOutlineEnabled = prefs[Keys.SUBTITLE_OUTLINE] ?: true,
+            remoteCacheLimitMb = prefs[Keys.REMOTE_CACHE_LIMIT_MB] ?: 1024,
+            sealDirectoryPath = prefs[Keys.SEAL_DIR_PATH] ?: VaultSettingsState.defaultSealHiddenPath(),
+            includeSealTmp = prefs[Keys.INCLUDE_SEAL_TMP] ?: true,
+            deleteSealOriginalAfterImport = prefs[Keys.DELETE_SEAL_AFTER_IMPORT] ?: false,
+            favoriteSealPaths = prefs[Keys.FAVORITE_SEAL_PATHS] ?: emptySet(),
+            sealBannerDismissedCount = prefs[Keys.SEAL_BANNER_DISMISSED_COUNT] ?: 0,
+            feedShuffleMode = prefs[Keys.FEED_SHUFFLE_MODE] ?: false,
+            feedAutoScrollNext = prefs[Keys.FEED_AUTO_SCROLL_NEXT] ?: false,
+            feedFillScreen = prefs[Keys.FEED_FILL_SCREEN] ?: false,
+            downloadQuality = prefs[Keys.DOWNLOAD_QUALITY] ?: "BEST",
+            downloadAutoEncrypt = prefs[Keys.DOWNLOAD_AUTO_ENCRYPT] ?: true,
+            downloadCookiesEnabled = prefs[Keys.DOWNLOAD_COOKIES_ENABLED] ?: true,
+            downloadCookiesText = prefs[Keys.DOWNLOAD_COOKIES_TEXT] ?: "",
+            downloadUserAgent = prefs[Keys.DOWNLOAD_USER_AGENT] ?: "",
+            downloadProxyUrl = prefs[Keys.DOWNLOAD_PROXY_URL] ?: "",
+            downloadForceIpv4 = prefs[Keys.DOWNLOAD_FORCE_IPV4] ?: false,
+            downloadConcurrentFragments = prefs[Keys.DOWNLOAD_CONCURRENT_FRAGMENTS] ?: 4,
+            downloadUseArchive = prefs[Keys.DOWNLOAD_USE_ARCHIVE] ?: false,
+            downloadCustomArgs = prefs[Keys.DOWNLOAD_CUSTOM_ARGS] ?: "",
+            themeMode = theme,
+            layoutMode = layout,
+            panicShakeEnabled = prefs[Keys.PANIC_SHAKE] ?: false,
+            panicFlipFaceDownEnabled = prefs[Keys.PANIC_FLIP] ?: false,
+        )
+    }
+
+    val localPlaybackProgressFlow: Flow<Map<String, LocalPlaybackProgress>> =
+        context.vaultDataStore.data.map { prefs ->
+            val raw = prefs[Keys.LOCAL_PLAYBACK_PROGRESS] ?: return@map emptyMap()
+            runCatching { json.decodeFromString<Map<String, LocalPlaybackProgress>>(raw) }
+                .getOrDefault(emptyMap())
+        }
+
+    suspend fun snapshot(): VaultSettingsState = settingsFlow.first()
+
+    suspend fun setAutoLockOnBackground(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.AUTO_LOCK] = enabled }
+    }
+
+    suspend fun setBackgroundLockGraceMinutes(minutes: Int) {
+        context.vaultDataStore.edit { it[Keys.BACKGROUND_LOCK_GRACE_MIN] = minutes.coerceIn(0, 120) }
+    }
+
+    suspend fun setFlagSecureEnabled(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.FLAG_SECURE] = enabled }
+    }
+
+    suspend fun setAutoBackupEnabled(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.AUTO_BACKUP] = enabled }
+    }
+
+    suspend fun setWifiOnlyBackup(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.WIFI_ONLY] = enabled }
+    }
+
+    suspend fun setDriveConnected(connected: Boolean) {
+        context.vaultDataStore.edit { it[Keys.DRIVE_CONNECTED] = connected }
+    }
+
+    suspend fun setLastSyncTimestamp(timestamp: Long) {
+        context.vaultDataStore.edit { it[Keys.LAST_SYNC] = timestamp }
+    }
+
+    suspend fun setDoubleTapSeekSeconds(seconds: Int) {
+        context.vaultDataStore.edit { it[Keys.DOUBLE_TAP_SEEK_SEC] = seconds.coerceIn(3, 60) }
+    }
+
+    suspend fun setLongPressSpeed(speed: Float) {
+        context.vaultDataStore.edit { it[Keys.LONG_PRESS_SPEED] = speed.coerceIn(1.25f, 4.0f) }
+    }
+
+    suspend fun setAutoRotateVideo(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.AUTO_ROTATE_VIDEO] = enabled }
+    }
+
+    suspend fun setGestureBrightnessEnabled(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.GESTURE_BRIGHTNESS] = enabled }
+    }
+
+    suspend fun setGestureVolumeEnabled(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.GESTURE_VOLUME] = enabled }
+    }
+
+    suspend fun setGestureSeekEnabled(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.GESTURE_SEEK] = enabled }
+    }
+
+    suspend fun setGestureLongPressEnabled(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.GESTURE_LONG_PRESS] = enabled }
+    }
+
+    suspend fun markGestureHintSeen() {
+        context.vaultDataStore.edit { it[Keys.GESTURE_HINT_SEEN] = true }
+    }
+
+    suspend fun setSubtitleSize(preset: SubtitleSizePreset) {
+        context.vaultDataStore.edit { it[Keys.SUBTITLE_SIZE] = preset.name }
+    }
+
+    suspend fun setSubtitleColor(preset: SubtitleColorPreset) {
+        context.vaultDataStore.edit { it[Keys.SUBTITLE_COLOR] = preset.name }
+    }
+
+    suspend fun setSubtitleBg(preset: SubtitleBgPreset) {
+        context.vaultDataStore.edit { it[Keys.SUBTITLE_BG] = preset.name }
+    }
+
+    suspend fun setSubtitleOutlineEnabled(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.SUBTITLE_OUTLINE] = enabled }
+    }
+
+    suspend fun setRemoteCacheLimitMb(limitMb: Int) {
+        context.vaultDataStore.edit { it[Keys.REMOTE_CACHE_LIMIT_MB] = limitMb.coerceIn(128, 8192) }
+    }
+
+    suspend fun setSealDirectoryPath(path: String) {
+        context.vaultDataStore.edit { it[Keys.SEAL_DIR_PATH] = path.trim() }
+    }
+
+    suspend fun setIncludeSealTmp(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.INCLUDE_SEAL_TMP] = enabled }
+    }
+
+    suspend fun setDeleteSealOriginalAfterImport(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.DELETE_SEAL_AFTER_IMPORT] = enabled }
+    }
+
+    suspend fun toggleFavoriteSealPath(path: String): Boolean {
+        var nowFavorite = false
+        context.vaultDataStore.edit { prefs ->
+            val current = prefs[Keys.FAVORITE_SEAL_PATHS]?.toMutableSet() ?: mutableSetOf()
+            nowFavorite = if (path in current) {
+                current.remove(path)
+                false
+            } else {
+                current.add(path)
+                true
+            }
+            prefs[Keys.FAVORITE_SEAL_PATHS] = current
+        }
+        return nowFavorite
+    }
+
+    suspend fun removeFavoriteSealPaths(paths: Collection<String>) {
+        context.vaultDataStore.edit { prefs ->
+            val current = prefs[Keys.FAVORITE_SEAL_PATHS]?.toMutableSet() ?: return@edit
+            current.removeAll(paths.toSet())
+            prefs[Keys.FAVORITE_SEAL_PATHS] = current
+        }
+    }
+
+    suspend fun setFeedShuffleMode(shuffle: Boolean) {
+        context.vaultDataStore.edit { it[Keys.FEED_SHUFFLE_MODE] = shuffle }
+    }
+
+    suspend fun setFeedAutoScrollNext(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.FEED_AUTO_SCROLL_NEXT] = enabled }
+    }
+
+    suspend fun setFeedFillScreen(fill: Boolean) {
+        context.vaultDataStore.edit { it[Keys.FEED_FILL_SCREEN] = fill }
+    }
+
+    suspend fun setSealBannerDismissedCount(count: Int) {
+        context.vaultDataStore.edit { it[Keys.SEAL_BANNER_DISMISSED_COUNT] = count }
+    }
+
+    suspend fun setDownloadQuality(quality: String) {
+        context.vaultDataStore.edit { it[Keys.DOWNLOAD_QUALITY] = quality }
+    }
+
+    suspend fun setDownloadAutoEncrypt(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.DOWNLOAD_AUTO_ENCRYPT] = enabled }
+    }
+
+    suspend fun addPendingAutoEncryptPath(path: String) {
+        context.vaultDataStore.edit { prefs ->
+            val current = prefs[Keys.PENDING_AUTO_ENCRYPT_PATHS]?.toMutableSet() ?: mutableSetOf()
+            current.add(path)
+            prefs[Keys.PENDING_AUTO_ENCRYPT_PATHS] = current
+        }
+    }
+
+    suspend fun drainPendingAutoEncryptPaths(): List<String> {
+        var drained: List<String> = emptyList()
+        context.vaultDataStore.edit { prefs ->
+            val current = prefs[Keys.PENDING_AUTO_ENCRYPT_PATHS].orEmpty()
+            drained = current.toList()
+            if (current.isNotEmpty()) {
+                prefs[Keys.PENDING_AUTO_ENCRYPT_PATHS] = emptySet()
+            }
+        }
+        return drained
+    }
+
+    suspend fun setDownloadCookiesEnabled(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.DOWNLOAD_COOKIES_ENABLED] = enabled }
+    }
+
+    suspend fun setDownloadCookiesText(cookies: String) {
+        context.vaultDataStore.edit { it[Keys.DOWNLOAD_COOKIES_TEXT] = cookies }
+    }
+
+    suspend fun setDownloadUserAgent(userAgent: String) {
+        context.vaultDataStore.edit { it[Keys.DOWNLOAD_USER_AGENT] = userAgent.trim() }
+    }
+
+    suspend fun setDownloadProxyUrl(proxyUrl: String) {
+        context.vaultDataStore.edit { it[Keys.DOWNLOAD_PROXY_URL] = proxyUrl.trim() }
+    }
+
+    suspend fun setDownloadForceIpv4(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.DOWNLOAD_FORCE_IPV4] = enabled }
+    }
+
+    suspend fun setDownloadConcurrentFragments(count: Int) {
+        context.vaultDataStore.edit { it[Keys.DOWNLOAD_CONCURRENT_FRAGMENTS] = count.coerceIn(1, 16) }
+    }
+
+    suspend fun setDownloadUseArchive(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.DOWNLOAD_USE_ARCHIVE] = enabled }
+    }
+
+    suspend fun setDownloadCustomArgs(args: String) {
+        context.vaultDataStore.edit { it[Keys.DOWNLOAD_CUSTOM_ARGS] = args.trim() }
+    }
+
+    suspend fun saveLocalPlaybackProgress(path: String, positionMs: Long, durationMs: Long) {
+        context.vaultDataStore.edit { prefs ->
+            val currentMap = prefs[Keys.LOCAL_PLAYBACK_PROGRESS]?.let { raw ->
+                runCatching { json.decodeFromString<LinkedHashMap<String, LocalPlaybackProgress>>(raw) }.getOrNull()
+            } ?: linkedMapOf()
+            currentMap.remove(path)
+            if (positionMs > 2_000L && (durationMs <= 0L || durationMs - positionMs > 3_000L)) {
+                currentMap[path] = LocalPlaybackProgress(
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    lastPlayedAt = System.currentTimeMillis(),
+                )
+            }
+            while (currentMap.size > 500) {
+                val oldestKey = currentMap.keys.firstOrNull() ?: break
+                currentMap.remove(oldestKey)
+            }
+            prefs[Keys.LOCAL_PLAYBACK_PROGRESS] = json.encodeToString<Map<String, LocalPlaybackProgress>>(currentMap)
+        }
+    }
+
+    suspend fun removeLocalPlaybackProgress(paths: Collection<String>) {
+        context.vaultDataStore.edit { prefs ->
+            val currentMap = prefs[Keys.LOCAL_PLAYBACK_PROGRESS]?.let { raw ->
+                runCatching { json.decodeFromString<LinkedHashMap<String, LocalPlaybackProgress>>(raw) }.getOrNull()
+            } ?: return@edit
+            paths.forEach { currentMap.remove(it) }
+            prefs[Keys.LOCAL_PLAYBACK_PROGRESS] = json.encodeToString<Map<String, LocalPlaybackProgress>>(currentMap)
+        }
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        context.vaultDataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setLayoutMode(mode: GalleryLayoutMode) {
+        context.vaultDataStore.edit { it[Keys.LAYOUT_MODE] = mode.name }
+    }
+
+    suspend fun setPanicShakeEnabled(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.PANIC_SHAKE] = enabled }
+    }
+
+    suspend fun setPanicFlipFaceDownEnabled(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.PANIC_FLIP] = enabled }
+    }
+
+    suspend fun getVideoPlaybackPref(videoKey: String): VideoPlaybackPref? {
+        val raw = context.vaultDataStore.data.first()[Keys.VIDEO_PLAYBACK_PREFS] ?: return null
+        val map = runCatching { json.decodeFromString<Map<String, VideoPlaybackPref>>(raw) }.getOrNull()
+        return map?.get(videoKey)
+    }
+
+    suspend fun saveVideoPlaybackPref(videoKey: String, pref: VideoPlaybackPref) {
+        context.vaultDataStore.edit { prefs ->
+            val currentMap = prefs[Keys.VIDEO_PLAYBACK_PREFS]?.let { raw ->
+                runCatching { json.decodeFromString<LinkedHashMap<String, VideoPlaybackPref>>(raw) }.getOrNull()
+            } ?: linkedMapOf()
+
+            currentMap.remove(videoKey)
+            currentMap[videoKey] = pref
+            while (currentMap.size > 1_000) {
+                val oldestKey = currentMap.keys.firstOrNull() ?: break
+                currentMap.remove(oldestKey)
+            }
+            prefs[Keys.VIDEO_PLAYBACK_PREFS] = json.encodeToString<Map<String, VideoPlaybackPref>>(currentMap)
+        }
+    }
+}

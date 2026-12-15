@@ -1,0 +1,704 @@
+package com.vaultgallery.app.download
+
+import android.content.Context
+import android.util.Log
+import com.vaultgallery.app.cloud.VaultSyncManager
+import com.vaultgallery.app.crypto.VaultMode
+import com.vaultgallery.app.crypto.VaultSession
+import com.vaultgallery.app.data.DownloadTaskDao
+import com.vaultgallery.app.data.DownloadTaskEntity
+import com.vaultgallery.app.data.SealHiddenRepository
+import com.vaultgallery.app.data.VaultMediaRepository
+import com.vaultgallery.app.data.VaultPreferences
+import com.vaultgallery.app.data.VaultSettingsState
+import com.yausername.ffmpeg.FFmpeg
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+enum class DownloadQualityPreset(val key: String, val label: String) {
+    BEST("BEST", "最高画质"),
+    P1080("P1080", "1080p"),
+    P720("P720", "720p"),
+    AUDIO_ONLY("AUDIO_ONLY", "仅音频");
+
+    companion object {
+        fun fromKey(key: String?): DownloadQualityPreset {
+            return entries.firstOrNull { it.key == key } ?: BEST
+        }
+    }
+}
+
+enum class DownloadTaskStatus(val label: String) {
+    QUEUED("排队中"),
+    FETCHING_INFO("解析链接中"),
+    DOWNLOADING("下载中"),
+    MERGING("合并音视频"),
+    IMPORTING("加密入库中"),
+    COMPLETED("已完成"),
+    FAILED("失败"),
+    CANCELED("已取消");
+
+    val isActive: Boolean
+        get() = this == QUEUED || this == FETCHING_INFO || this == DOWNLOADING || this == MERGING || this == IMPORTING
+}
+
+data class DownloadTaskState(
+    val id: String,
+    val url: String,
+    val title: String = "",
+    val quality: DownloadQualityPreset = DownloadQualityPreset.BEST,
+    val formatId: String = "",
+    val autoEncrypt: Boolean = false,
+    val status: DownloadTaskStatus = DownloadTaskStatus.QUEUED,
+    val progress: Float = 0f,
+    val etaSeconds: Long = -1L,
+    val statusLine: String = "",
+    val outputFilePath: String? = null,
+    val encryptedIntoVault: Boolean = false,
+    val errorMessage: String? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
+data class DownloadCompletionEvent(
+    val taskId: String,
+    val title: String,
+    val outputPath: String?,
+    val encryptedIntoVault: Boolean,
+)
+
+data class VideoFormatOption(
+    val formatId: String,
+    val label: String,
+    val ext: String,
+    val sizeBytes: Long,
+    val hasAudio: Boolean,
+    val isVideo: Boolean,
+)
+
+data class VideoPreviewInfo(
+    val url: String,
+    val title: String,
+    val uploader: String,
+    val durationSec: Long,
+    val thumbnailUrl: String?,
+    val formats: List<VideoFormatOption>,
+)
+
+@Serializable
+private data class RawYtDlpInfo(
+    val title: String? = null,
+    val uploader: String? = null,
+    val channel: String? = null,
+    val duration: Double? = null,
+    val thumbnail: String? = null,
+    @SerialName("webpage_url") val webpageUrl: String? = null,
+    val formats: List<RawYtDlpFormat>? = null,
+)
+
+@Serializable
+private data class RawYtDlpFormat(
+    @SerialName("format_id") val formatId: String? = null,
+    val ext: String? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+    val vcodec: String? = null,
+    val acodec: String? = null,
+    val filesize: Long? = null,
+    @SerialName("filesize_approx") val filesizeApprox: Long? = null,
+    @SerialName("format_note") val formatNote: String? = null,
+)
+
+/**
+ * Pure URL extractor modeled after Seal's `matchUrlFromSharedText`.
+ */
+object UrlExtractor {
+    private val URL_REGEX = Regex("""https?://[^\s\u3000"'<>()\[\]{}，。！？、；：（）【】《》]+""", RegexOption.IGNORE_CASE)
+
+    fun extractUrls(rawText: String): List<String> {
+        if (rawText.isBlank()) return emptyList()
+        return URL_REGEX.findAll(rawText)
+            .map { match ->
+                match.value.trimEnd('.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\'')
+            }
+            .filter { it.length > 10 }
+            .distinct()
+            .toList()
+    }
+
+    fun extractFirstUrl(rawText: String): String? = extractUrls(rawText).firstOrNull()
+}
+
+/**
+ * Built-in Seal/yt-dlp + FFmpeg download engine with Room task persistence,
+ * WebView cookies + User-Agent support, format preview, and auto AES-256 Vault encryption.
+ */
+class VaultDownloadManager(
+    private val context: Context,
+    private val preferences: VaultPreferences,
+    private val taskDao: DownloadTaskDao,
+    private val sealRepository: SealHiddenRepository,
+    private val mediaRepository: VaultMediaRepository,
+    private val session: VaultSession,
+    private val syncManager: VaultSyncManager,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val initMutex = Mutex()
+    private val concurrencySemaphore = Semaphore(permits = 2)
+    private val runningJobs = ConcurrentHashMap<String, Job>()
+    private val json = Json { ignoreUnknownKeys = true }
+
+    @Volatile
+    private var engineInitialized = false
+
+    private val _tasks = MutableStateFlow<List<DownloadTaskState>>(emptyList())
+    val tasks: StateFlow<List<DownloadTaskState>> = _tasks.asStateFlow()
+
+    private val _ytDlpVersion = MutableStateFlow<String?>(null)
+    val ytDlpVersion: StateFlow<String?> = _ytDlpVersion.asStateFlow()
+
+    private val _isUpdatingEngine = MutableStateFlow(false)
+    val isUpdatingEngine: StateFlow<Boolean> = _isUpdatingEngine.asStateFlow()
+
+    private val _completionEvents = MutableSharedFlow<DownloadCompletionEvent>(extraBufferCapacity = 16)
+    val completionEvents: SharedFlow<DownloadCompletionEvent> = _completionEvents.asSharedFlow()
+
+    init {
+        scope.launch {
+            val saved = runCatching { taskDao.getAll() }.getOrDefault(emptyList())
+            val restored = saved.map { entity ->
+                val rawStatus = runCatching { DownloadTaskStatus.valueOf(entity.statusName) }
+                    .getOrDefault(DownloadTaskStatus.CANCELED)
+                val finalStatus = if (rawStatus.isActive) DownloadTaskStatus.CANCELED else rawStatus
+                val finalLine = if (rawStatus.isActive) "上次下载已中断，点击重试可继续" else entity.statusLine
+                val state = DownloadTaskState(
+                    id = entity.id,
+                    url = entity.url,
+                    title = entity.title,
+                    quality = DownloadQualityPreset.fromKey(entity.qualityKey),
+                    formatId = entity.formatId,
+                    autoEncrypt = entity.autoEncrypt,
+                    status = finalStatus,
+                    progress = entity.progress,
+                    statusLine = finalLine,
+                    outputFilePath = entity.outputFilePath,
+                    encryptedIntoVault = entity.encryptedIntoVault,
+                    errorMessage = entity.errorMessage,
+                    createdAt = entity.createdAt,
+                )
+                if (rawStatus.isActive) {
+                    runCatching { taskDao.upsert(state.toEntity()) }
+                }
+                state
+            }
+            _tasks.value = restored
+        }
+    }
+
+    suspend fun ensureInitialized(): Result<Unit> = withContext(Dispatchers.IO) {
+        if (engineInitialized) return@withContext Result.success(Unit)
+        initMutex.withLock {
+            if (engineInitialized) return@withContext Result.success(Unit)
+            runCatching {
+                YoutubeDL.getInstance().init(context)
+                FFmpeg.getInstance().init(context)
+                engineInitialized = true
+                _ytDlpVersion.value = runCatching { YoutubeDL.getInstance().version(context) }.getOrNull()
+            }
+        }
+    }
+
+    fun refreshVersionAsync() {
+        scope.launch {
+            if (ensureInitialized().isSuccess) {
+                _ytDlpVersion.value = runCatching { YoutubeDL.getInstance().version(context) }.getOrNull()
+            }
+        }
+    }
+
+    suspend fun updateYtDlp(): Result<String> = withContext(Dispatchers.IO) {
+        _isUpdatingEngine.value = true
+        try {
+            ensureInitialized().getOrThrow()
+            val status = YoutubeDL.getInstance().updateYoutubeDL(
+                context,
+                YoutubeDL.UpdateChannel._STABLE,
+            )
+            val newVersion = runCatching { YoutubeDL.getInstance().version(context) }.getOrNull()
+            _ytDlpVersion.value = newVersion
+            val msg = when (status) {
+                YoutubeDL.UpdateStatus.DONE -> "yt-dlp 已更新至最新 (${newVersion ?: "stable"})"
+                YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "yt-dlp 已是最新版本 (${newVersion ?: "stable"})"
+                else -> "yt-dlp 检查完成 (${newVersion ?: ""})"
+            }
+            Result.success(msg)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        } finally {
+            _isUpdatingEngine.value = false
+        }
+    }
+
+    /**
+     * Fetches real video cover, title, duration, and selectable resolutions/sizes before downloading.
+     */
+    suspend fun fetchVideoPreview(rawText: String): Result<VideoPreviewInfo> = withContext(Dispatchers.IO) {
+        val url = UrlExtractor.extractFirstUrl(rawText)
+            ?: return@withContext Result.failure(IllegalArgumentException("未识别到有效的 http/https 链接"))
+        runCatching {
+            ensureInitialized().getOrThrow()
+            val settings = preferences.snapshot()
+            val request = YoutubeDLRequest(url).apply {
+                addOption("--dump-single-json")
+                addOption("--no-playlist")
+                addOption("-R", "1")
+                addOption("--socket-timeout", "12")
+                applyCommonSealNetworkOptions(settings)
+            }
+            val resp = YoutubeDL.getInstance().execute(request, "preview_${UUID.randomUUID()}", null)
+            val rawJson = resp.out.trim().lineSequence().lastOrNull { it.startsWith("{") }
+                ?: throw IllegalStateException("未返回有效的媒体信息")
+            val parsed = json.decodeFromString<RawYtDlpInfo>(rawJson)
+
+            val formatOptions = buildSelectableFormats(parsed.formats.orEmpty())
+            VideoPreviewInfo(
+                url = parsed.webpageUrl ?: url,
+                title = parsed.title?.takeIf { it.isNotBlank() } ?: url,
+                uploader = parsed.uploader ?: parsed.channel ?: "",
+                durationSec = (parsed.duration ?: 0.0).toLong().coerceAtLeast(0L),
+                thumbnailUrl = parsed.thumbnail?.replace("http://", "https://"),
+                formats = formatOptions,
+            )
+        }
+    }
+
+    fun enqueueFromText(
+        rawText: String,
+        quality: DownloadQualityPreset,
+        autoEncrypt: Boolean,
+        explicitFormatId: String = "",
+        previewTitle: String = "",
+    ): Int {
+        val urls = UrlExtractor.extractUrls(rawText)
+        if (urls.isEmpty()) return 0
+        urls.forEachIndexed { idx, url ->
+            enqueueSingle(
+                url = url,
+                quality = quality,
+                autoEncrypt = autoEncrypt,
+                explicitFormatId = if (idx == 0) explicitFormatId else "",
+                previewTitle = if (idx == 0) previewTitle else "",
+            )
+        }
+        return urls.size
+    }
+
+    fun enqueueSingle(
+        url: String,
+        quality: DownloadQualityPreset,
+        autoEncrypt: Boolean,
+        explicitFormatId: String = "",
+        previewTitle: String = "",
+    ): String {
+        val taskId = UUID.randomUUID().toString()
+        val initial = DownloadTaskState(
+            id = taskId,
+            url = url.trim(),
+            title = previewTitle.ifBlank {
+                url.trim().removePrefix("https://").removePrefix("http://").take(48)
+            },
+            quality = quality,
+            formatId = explicitFormatId,
+            autoEncrypt = autoEncrypt,
+            status = DownloadTaskStatus.QUEUED,
+            statusLine = "等待下载槽位...",
+        )
+        _tasks.update { listOf(initial) + it.take(119) }
+        persistTaskAsync(initial)
+        VaultDownloadService.start(context)
+
+        val job = scope.launch {
+            concurrencySemaphore.withPermit {
+                executeTask(initial)
+            }
+        }
+        runningJobs[taskId] = job
+        job.invokeOnCompletion { runningJobs.remove(taskId) }
+        return taskId
+    }
+
+    fun cancelTask(taskId: String) {
+        runCatching { YoutubeDL.getInstance().destroyProcessById(taskId) }
+        runningJobs.remove(taskId)?.cancel()
+        updateTask(taskId, persist = true) {
+            if (it.status.isActive) {
+                it.copy(status = DownloadTaskStatus.CANCELED, statusLine = "已手动取消", errorMessage = null)
+            } else it
+        }
+    }
+
+    fun retryTask(taskId: String) {
+        val target = _tasks.value.firstOrNull { it.id == taskId } ?: return
+        if (target.status.isActive) return
+        removeTask(taskId)
+        enqueueSingle(target.url, target.quality, target.autoEncrypt, target.formatId, target.title)
+    }
+
+    fun removeTask(taskId: String) {
+        if (runningJobs.containsKey(taskId)) {
+            cancelTask(taskId)
+        }
+        _tasks.update { list -> list.filterNot { it.id == taskId } }
+        scope.launch { runCatching { taskDao.deleteById(taskId) } }
+    }
+
+    fun clearFinishedTasks() {
+        _tasks.update { list -> list.filter { it.status.isActive } }
+        scope.launch { runCatching { taskDao.clearFinished() } }
+    }
+
+    private suspend fun executeTask(task: DownloadTaskState) {
+        val taskTempDir = File(context.cacheDir, "ytdlp_tmp/${task.id}").apply { mkdirs() }
+        try {
+            updateTask(task.id, persist = true) {
+                it.copy(status = DownloadTaskStatus.FETCHING_INFO, statusLine = "初始化 yt-dlp 引擎...")
+            }
+            ensureInitialized().getOrThrow()
+
+            val settings = preferences.snapshot()
+            val outputDir = sealRepository.resolvePreferredDownloadDir(settings.sealDirectoryPath)
+
+            updateTask(task.id, persist = true) {
+                it.copy(status = DownloadTaskStatus.DOWNLOADING, statusLine = "正在解析并拉取媒体流...")
+            }
+
+            val request = YoutubeDLRequest(task.url).apply {
+                addOption("--no-mtime")
+                addOption("--no-playlist")
+                if (settings.downloadConcurrentFragments > 1) {
+                    addOption("--concurrent-fragments", settings.downloadConcurrentFragments)
+                }
+                addOption("-R", "3")
+                addOption("--fragment-retries", "5")
+                addOption("--socket-timeout", "15")
+                addOption("-P", outputDir.absolutePath)
+                addOption("-P", "temp:${taskTempDir.absolutePath}")
+                addOption("-o", "%(title).120B [%(id)s].%(ext)s")
+                addOption("--print", "after_move:filepath")
+
+                if (settings.downloadUseArchive) {
+                    val archiveFile = File(context.filesDir, "ytdlp_archive.txt")
+                    addOption("--download-archive", archiveFile.absolutePath)
+                }
+
+                applyCommonSealNetworkOptions(settings)
+
+                if (task.formatId.isNotBlank()) {
+                    addOption("-f", task.formatId)
+                    if (task.quality != DownloadQualityPreset.AUDIO_ONLY) {
+                        addOption("--merge-output-format", "mp4")
+                    }
+                } else {
+                    when (task.quality) {
+                        DownloadQualityPreset.BEST -> {
+                            addOption("-f", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best")
+                            addOption("--merge-output-format", "mp4")
+                        }
+                        DownloadQualityPreset.P1080 -> {
+                            addOption("-f", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best")
+                            addOption("--merge-output-format", "mp4")
+                        }
+                        DownloadQualityPreset.P720 -> {
+                            addOption("-f", "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]/best")
+                            addOption("--merge-output-format", "mp4")
+                        }
+                        DownloadQualityPreset.AUDIO_ONLY -> {
+                            addOption("-x")
+                            addOption("--audio-format", "m4a")
+                        }
+                    }
+                }
+
+                // Append optional custom yt-dlp flags cleanly
+                if (settings.downloadCustomArgs.isNotBlank()) {
+                    val tokens = settings.downloadCustomArgs.trim().split(Regex("\\s+"))
+                    var i = 0
+                    while (i < tokens.size) {
+                        val tok = tokens[i]
+                        if (tok.startsWith("-") && i + 1 < tokens.size && !tokens[i + 1].startsWith("-")) {
+                            addOption(tok, tokens[i + 1])
+                            i += 2
+                        } else {
+                            addOption(tok)
+                            i++
+                        }
+                    }
+                }
+            }
+
+            val beforeSnapshot = outputDir.listFiles()?.map { it.absolutePath }?.toSet().orEmpty()
+
+            val response = YoutubeDL.getInstance().execute(request, task.id) { progress, etaInSeconds, line ->
+                val trimmedLine = line.trim()
+                val isMerging = trimmedLine.contains("[Merger]", ignoreCase = true) ||
+                    trimmedLine.contains("Merging formats", ignoreCase = true) ||
+                    trimmedLine.contains("[ExtractAudio]", ignoreCase = true)
+                val parsedProgress = if (progress >= 0f) (progress / 100f).coerceIn(0f, 1f) else -1f
+
+                updateTask(task.id, persist = false) { cur ->
+                    val nextStatus = if (isMerging) DownloadTaskStatus.MERGING else DownloadTaskStatus.DOWNLOADING
+                    cur.copy(
+                        status = nextStatus,
+                        progress = if (parsedProgress >= 0f) parsedProgress else cur.progress,
+                        etaSeconds = etaInSeconds,
+                        statusLine = when {
+                            isMerging -> "FFmpeg 正在无损封装 MP4..."
+                            parsedProgress >= 0f && etaInSeconds > 0L ->
+                                "${(parsedProgress * 100).toInt()}% · 剩余 ${etaInSeconds}s"
+                            trimmedLine.isNotEmpty() -> trimmedLine.take(64)
+                            else -> cur.statusLine
+                        },
+                    )
+                }
+            }
+
+            val printedPath = response.out
+                .lineSequence()
+                .map { it.trim() }
+                .lastOrNull { it.startsWith("/") && File(it).isFile }
+
+            val outputFile: File? = printedPath?.let(::File)?.takeIf { it.isFile }
+                ?: outputDir.listFiles()
+                    ?.filter { it.isFile && it.absolutePath !in beforeSnapshot && SealHiddenRepository.isValidSealMediaFile(it.name, it.length(), inTmpDir = false) }
+                    ?.maxByOrNull { it.lastModified() }
+
+            var encryptedIntoVault = false
+            var resolvedOutputHandle: String? = outputFile?.absolutePath
+            var queuedForUnlockImport = false
+            val finalTitle = outputFile?.nameWithoutExtension ?: task.title
+
+            if (outputFile != null && task.autoEncrypt) {
+                if (session.isUnlocked.value && session.vaultMode.value == VaultMode.REAL) {
+                    updateTask(task.id, persist = true) {
+                        it.copy(
+                            title = finalTitle,
+                            status = DownloadTaskStatus.IMPORTING,
+                            progress = 1f,
+                            statusLine = "正在自动加密导入影库...",
+                        )
+                    }
+                    val importSummary = mediaRepository.importLocalFiles(
+                        files = listOf(outputFile),
+                        deleteOriginals = true,
+                        targetFolderId = null,
+                    )
+                    if (importSummary.importedCount > 0 || importSummary.duplicateCount > 0) {
+                        encryptedIntoVault = true
+                        val importedId = importSummary.importedMediaIds.firstOrNull()
+                        resolvedOutputHandle = importedId?.let { "vault:$it" }
+                        syncManager.enqueueAutoBackupIfEnabled()
+                    }
+                } else {
+                    // Vault is locked (e.g. background Share-to-Download): queue for automatic import on next unlock
+                    preferences.addPendingAutoEncryptPath(outputFile.absolutePath)
+                    queuedForUnlockImport = true
+                }
+            }
+
+            updateTask(task.id, persist = true) {
+                it.copy(
+                    title = finalTitle,
+                    status = DownloadTaskStatus.COMPLETED,
+                    progress = 1f,
+                    etaSeconds = 0L,
+                    outputFilePath = resolvedOutputHandle,
+                    encryptedIntoVault = encryptedIntoVault,
+                    statusLine = when {
+                        encryptedIntoVault -> "已自动加密导入影库"
+                        queuedForUnlockImport -> "已下载，解锁后将自动加密入库"
+                        else -> "已保存到私密影库"
+                    },
+                    errorMessage = null,
+                )
+            }
+
+            _completionEvents.emit(
+                DownloadCompletionEvent(
+                    taskId = task.id,
+                    title = finalTitle,
+                    outputPath = resolvedOutputHandle,
+                    encryptedIntoVault = encryptedIntoVault,
+                )
+            )
+        } catch (t: Throwable) {
+            Log.e(TAG, "Download failed for ${task.url}", t)
+            val currentStatus = _tasks.value.firstOrNull { it.id == task.id }?.status
+            if (currentStatus != DownloadTaskStatus.CANCELED) {
+                val rawErr = t.localizedMessage
+                    ?.lineSequence()
+                    ?.lastOrNull { it.contains("ERROR:", ignoreCase = true) }
+                    ?.removePrefix("ERROR:")
+                    ?.trim()
+                    ?: t.localizedMessage?.take(220)
+                    ?: "下载失败"
+
+                val hint = when {
+                    rawErr.contains("cookie", true) ||
+                        rawErr.contains("login", true) ||
+                        rawErr.contains("sign in", true) ||
+                        rawErr.contains("nsfw", true) ||
+                        rawErr.contains("age", true) ||
+                        rawErr.contains("403", true) ||
+                        rawErr.contains("fresh cookies", true) ->
+                        "\n建议：点击右上角「登录 Cookie」登录对应网站后重试"
+                    rawErr.contains("Unable to extract", true) ||
+                        rawErr.contains("Unsupported URL", true) ->
+                        "\n建议：点击右上角「更新内核」升级 yt-dlp 后重试"
+                    else -> ""
+                }
+
+                updateTask(task.id, persist = true) {
+                    it.copy(
+                        status = DownloadTaskStatus.FAILED,
+                        statusLine = "下载失败",
+                        errorMessage = (rawErr + hint).trim(),
+                    )
+                }
+            }
+        } finally {
+            runCatching { taskTempDir.deleteRecursively() }
+        }
+    }
+
+    private fun YoutubeDLRequest.applyCommonSealNetworkOptions(settings: VaultSettingsState) {
+        if (settings.downloadCookiesEnabled && settings.downloadCookiesText.isNotBlank()) {
+            prepareCookiesFile(settings.downloadCookiesText)?.let { cookieFile ->
+                addOption("--cookies", cookieFile.absolutePath)
+            }
+        }
+        if (settings.downloadUserAgent.isNotBlank()) {
+            addOption("--add-header", "User-Agent:${settings.downloadUserAgent}")
+        }
+        if (settings.downloadProxyUrl.isNotBlank()) {
+            addOption("--proxy", settings.downloadProxyUrl.trim())
+        }
+        if (settings.downloadForceIpv4) {
+            addOption("-4")
+        }
+    }
+
+    private fun buildSelectableFormats(rawFormats: List<RawYtDlpFormat>): List<VideoFormatOption> {
+        val result = ArrayList<VideoFormatOption>()
+        val seenLabels = HashSet<String>()
+
+        rawFormats
+            .filter { !it.formatId.isNullOrBlank() }
+            .sortedByDescending { (it.height ?: 0) * 10_000 + (if (it.ext == "mp4") 100 else 0) }
+            .forEach { f ->
+                val id = f.formatId ?: return@forEach
+                val isVideo = f.vcodec != null && f.vcodec != "none" && (f.height ?: 0) > 0
+                val hasAudio = f.acodec != null && f.acodec != "none"
+                if (!isVideo && !hasAudio) return@forEach
+                val ext = f.ext.orEmpty().ifBlank { "mp4" }
+                val size = f.filesize ?: f.filesizeApprox ?: 0L
+                val label = if (isVideo) {
+                    "${f.height}p ${ext.uppercase()}"
+                } else {
+                    "音频 ${ext.uppercase()}"
+                }
+                if (!seenLabels.add(label)) return@forEach
+                val effectiveFormatId = if (isVideo && !hasAudio) "$id+bestaudio/best" else id
+                result.add(
+                    VideoFormatOption(
+                        formatId = effectiveFormatId,
+                        label = label,
+                        ext = ext,
+                        sizeBytes = size,
+                        hasAudio = hasAudio,
+                        isVideo = isVideo,
+                    )
+                )
+            }
+        return result.take(8)
+    }
+
+    private fun prepareCookiesFile(cookiesText: String): File? {
+        if (cookiesText.isBlank()) return null
+        return runCatching {
+            val file = File(context.filesDir, "ytdlp_cookies.txt")
+            val content = if (cookiesText.trimStart().startsWith("# Netscape")) {
+                cookiesText.trim() + "\n"
+            } else {
+                WebViewCookieExtractor.NETSCAPE_HEADER + cookiesText.trim() + "\n"
+            }
+            file.writeText(content)
+            file
+        }.getOrNull()
+    }
+
+    private fun updateTask(
+        taskId: String,
+        persist: Boolean,
+        transform: (DownloadTaskState) -> DownloadTaskState,
+    ) {
+        var updatedItem: DownloadTaskState? = null
+        _tasks.update { list ->
+            list.map {
+                if (it.id == taskId) {
+                    transform(it).also { u -> updatedItem = u }
+                } else it
+            }
+        }
+        if (persist) {
+            updatedItem?.let(::persistTaskAsync)
+        }
+    }
+
+    private fun persistTaskAsync(task: DownloadTaskState) {
+        scope.launch {
+            runCatching { taskDao.upsert(task.toEntity()) }
+        }
+    }
+
+    private fun DownloadTaskState.toEntity(): DownloadTaskEntity = DownloadTaskEntity(
+        id = id,
+        url = url,
+        title = title,
+        qualityKey = quality.key,
+        formatId = formatId,
+        autoEncrypt = autoEncrypt,
+        statusName = status.name,
+        progress = progress,
+        statusLine = statusLine,
+        outputFilePath = outputFilePath,
+        encryptedIntoVault = encryptedIntoVault,
+        errorMessage = errorMessage,
+        createdAt = createdAt,
+    )
+
+    companion object {
+        private const val TAG = "VaultDownloadManager"
+    }
+}
