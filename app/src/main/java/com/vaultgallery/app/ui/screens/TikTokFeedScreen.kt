@@ -30,6 +30,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -169,11 +171,12 @@ import kotlin.random.Random
  * - No redundant top menu: all controls live cleanly in the right-side rail + Tune BottomSheet
  */
 @OptIn(UnstableApi::class)
-@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@kotlin.OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun TikTokFeedScreen(
     videos: List<UnifiedVideoItem>,
     sourceFilter: FeedSourceFilter,
+    customFeedLabel: String? = null,
     startVideoKey: String?,
     shuffleMode: Boolean,
     autoScrollNext: Boolean,
@@ -185,6 +188,7 @@ fun TikTokFeedScreen(
     isDecoyMode: Boolean,
     container: AppContainer,
     onConsumeStartKey: () -> Unit,
+    onClearCustomFeed: () -> Unit = {},
     onImmersiveHiddenChange: (Boolean) -> Unit,
     onSelectSourceFilter: (FeedSourceFilter) -> Unit,
     onToggleShuffleMode: (Boolean) -> Unit,
@@ -578,7 +582,7 @@ fun TikTokFeedScreen(
                     TikTokVideoPage(
                         item = item,
                         indexLabel = "${realIndex + 1}/$count",
-                        sourceFilterLabel = sourceFilter.label,
+                        sourceFilterLabel = customFeedLabel?.take(6) ?: sourceFilter.label,
                         isActivePage = isActivePage,
                         isFrameReady = isFrameReadyForThisPage,
                         sharedPlayer = sharedPlayer,
@@ -678,15 +682,48 @@ fun TikTokFeedScreen(
                     color = colors.textPrimary,
                 )
 
+                if (!customFeedLabel.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = SkyAccent.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, SkyAccent.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "当前定刷：$customFeedLabel（${videos.size} 条）",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textPrimary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    onClearCustomFeed()
+                                    showTuneSheet = false
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                            ) {
+                                Text("退出定刷", fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+
                 Text("片源范围", style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     FeedSourceFilter.entries.forEach { option ->
                         if (isDecoyMode && option == FeedSourceFilter.SEAL) return@forEach
                         FilterChip(
-                            selected = sourceFilter == option,
+                            selected = customFeedLabel.isNullOrBlank() && sourceFilter == option,
                             onClick = { onSelectSourceFilter(option) },
                             label = { Text(option.label, fontSize = 12.sp) },
                         )

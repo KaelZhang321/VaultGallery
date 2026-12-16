@@ -227,6 +227,7 @@ class MainActivity : FragmentActivity() {
                 val localPlaybackProgress by viewModel.localPlaybackProgress.collectAsStateWithLifecycle()
                 val feedVideos by viewModel.feedVideos.collectAsStateWithLifecycle()
                 val feedSourceFilter by viewModel.feedSourceFilter.collectAsStateWithLifecycle()
+                val customFeedLabel by viewModel.customFeedLabel.collectAsStateWithLifecycle()
                 val pendingFeedStartKey by viewModel.pendingFeedStartKey.collectAsStateWithLifecycle()
                 val favoriteVideos by viewModel.favoriteVideos.collectAsStateWithLifecycle()
                 val downloadTasks by viewModel.downloadTasks.collectAsStateWithLifecycle()
@@ -605,6 +606,16 @@ class MainActivity : FragmentActivity() {
                                             onBatchUpdateTags = { items, tags ->
                                                 viewModel.updateTagsBatch(items, tags)
                                             },
+                                            onBatchModifyTags = { items, rawTags, mode ->
+                                                viewModel.batchModifyTags(items, rawTags, mode)
+                                            },
+                                            onBatchCleanFilenames = { items ->
+                                                viewModel.batchCleanFilenames(items)
+                                            },
+                                            onLaunchFilteredFeed = { label, keys ->
+                                                viewModel.openScopedKeysInFeed(label, keys)
+                                                navigateToTopTab("feed")
+                                            },
                                             onBatchExport = { viewModel.exportMedia(it) },
                                             onBatchDelete = { viewModel.deleteUnifiedItems(it) },
                                             onBatchTrash = { list, perm -> viewModel.moveUnifiedItemsToTrash(list, perm) },
@@ -617,6 +628,7 @@ class MainActivity : FragmentActivity() {
                                         TikTokFeedScreen(
                                             videos = feedVideos,
                                             sourceFilter = feedSourceFilter,
+                                            customFeedLabel = customFeedLabel,
                                             startVideoKey = pendingFeedStartKey,
                                             shuffleMode = settings.feedShuffleMode,
                                             autoScrollNext = settings.feedAutoScrollNext,
@@ -628,6 +640,7 @@ class MainActivity : FragmentActivity() {
                                             isDecoyMode = isDecoyMode,
                                             container = vaultApp.container,
                                             onConsumeStartKey = { viewModel.consumePendingFeedStartKey() },
+                                            onClearCustomFeed = { viewModel.clearCustomFeed() },
                                             onImmersiveHiddenChange = { feedImmersiveHidden = it },
                                             onSelectSourceFilter = { viewModel.setFeedSourceFilter(it) },
                                             onToggleShuffleMode = { viewModel.setFeedShuffleMode(it) },
@@ -814,25 +827,37 @@ class MainActivity : FragmentActivity() {
                                     }
 
                                     composable(
-                                        route = "seal_viewer/{index}",
-                                        arguments = listOf(navArgument("index") { type = NavType.IntType }),
+                                        route = "seal_viewer/{index}?seekMs={seekMs}",
+                                        arguments = listOf(
+                                            navArgument("index") { type = NavType.IntType },
+                                            navArgument("seekMs") {
+                                                type = NavType.LongType
+                                                defaultValue = -1L
+                                            },
+                                        ),
                                     ) { backStackEntry ->
                                         val idx = backStackEntry.arguments?.getInt("index") ?: 0
+                                        val seekMs = backStackEntry.arguments?.getLong("seekMs") ?: -1L
                                         val list = sealScanResult?.items.orEmpty()
                                         val currentItem = list.getOrNull(idx)
+                                        val effectiveInitPos = if (seekMs >= 0L) {
+                                            seekMs
+                                        } else {
+                                            currentItem?.let { localPlaybackProgress[it.path]?.positionMs } ?: 0L
+                                        }
 
                                         SealMediaViewerScreen(
                                             item = currentItem,
                                             playlist = list,
                                             settings = settings,
                                             container = vaultApp.container,
-                                            initialPositionMs = currentItem?.let { localPlaybackProgress[it.path]?.positionMs } ?: 0L,
+                                            initialPositionMs = effectiveInitPos,
                                             onSavePosition = { path, posMs, durMs ->
                                                 viewModel.saveSealPlaybackPosition(path, posMs, durMs)
                                             },
                                             onSelectIndex = { targetIdx ->
                                                 navController.navigate("seal_viewer/$targetIdx") {
-                                                    popUpTo("seal_viewer/$idx") { inclusive = true }
+                                                    popUpTo("seal_viewer/$idx?seekMs={seekMs}") { inclusive = true }
                                                 }
                                             },
                                             onBack = { navController.popBackStack() },
@@ -996,10 +1021,14 @@ class MainActivity : FragmentActivity() {
                                                     navController.navigate("viewer/$mediaId")
                                                 }
                                             },
-                                            onOpenSealMedia = { path ->
+                                            onOpenSealMedia = { path, seekMs ->
                                                 val idx = sealScanResult?.items?.indexOfFirst { it.path == path } ?: -1
                                                 if (idx >= 0) {
-                                                    navController.navigate("seal_viewer/$idx")
+                                                    if (seekMs > 0L) {
+                                                        navController.navigate("seal_viewer/$idx?seekMs=$seekMs")
+                                                    } else {
+                                                        navController.navigate("seal_viewer/$idx")
+                                                    }
                                                 }
                                             },
                                             onSelectFolderAndReturn = { folderId ->
@@ -1007,6 +1036,11 @@ class MainActivity : FragmentActivity() {
                                                 navController.popBackStack()
                                             },
                                             onOpenAiCenter = { openLocalAiPage() },
+                                            onPlayKeysInFeed = { label, keys ->
+                                                viewModel.openScopedKeysInFeed(label, keys)
+                                                navController.popBackStack()
+                                                navigateToTopTab("feed")
+                                            },
                                         )
                                     }
 
@@ -1058,6 +1092,12 @@ class MainActivity : FragmentActivity() {
                                             onBack = { navController.popBackStack() },
                                             onOpenSearchWithTag = { tag ->
                                                 openSearchPage(tag)
+                                            },
+                                            onOpenTagInFeed = { tag ->
+                                                if (viewModel.openTagInFeed(tag)) {
+                                                    navController.popBackStack()
+                                                    navigateToTopTab("feed")
+                                                }
                                             },
                                         )
                                     }

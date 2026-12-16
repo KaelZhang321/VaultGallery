@@ -53,6 +53,7 @@ import com.vaultgallery.app.ai.AiModelPackStatus
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -76,6 +77,7 @@ fun LocalAiCenterScreen(
     viewModel: VaultViewModel,
     onBack: () -> Unit,
     onOpenSearchWithTag: (String) -> Unit,
+    onOpenTagInFeed: (String) -> Unit = {},
 ) {
     val allItems by viewModel.allUnifiedLibraryItems.collectAsState()
     val indexedCount by viewModel.aiIndexedCount.collectAsState()
@@ -92,10 +94,21 @@ fun LocalAiCenterScreen(
     var customTagDraft by remember { mutableStateOf("") }
     var multiSelectTagsMode by remember { mutableStateOf(false) }
     var selectedTagKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var minConfidenceFilter by remember { mutableFloatStateOf(0f) }
 
-    val displayedSuggestedTags = remember(suggestedTags) { suggestedTags.take(40) }
-    val selectedTagEntities = remember(suggestedTags, selectedTagKeys) {
-        suggestedTags.filter { "${it.mediaKey}:${it.tag}" in selectedTagKeys }
+    val filteredSuggestedTags = remember(suggestedTags, minConfidenceFilter) {
+        if (minConfidenceFilter <= 0f) suggestedTags
+        else suggestedTags.filter { it.confidence >= minConfidenceFilter }
+    }
+    val suggestedTagGroups = remember(filteredSuggestedTags) {
+        filteredSuggestedTags.groupBy { it.tag }
+            .entries
+            .sortedByDescending { it.value.size }
+            .take(8)
+    }
+    val displayedSuggestedTags = remember(filteredSuggestedTags) { filteredSuggestedTags.take(40) }
+    val selectedTagEntities = remember(filteredSuggestedTags, selectedTagKeys) {
+        filteredSuggestedTags.filter { "${it.mediaKey}:${it.tag}" in selectedTagKeys }
     }
 
     val itemByKey = remember(allItems) { allItems.associateBy { it.key } }
@@ -494,7 +507,7 @@ fun LocalAiCenterScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text(
-                                "✨ 智能场景合集（点击直达搜索）",
+                                "✨ 智能场景合集（点名称搜片 · 点播放进沉浸刷）",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                             )
@@ -507,15 +520,32 @@ fun LocalAiCenterScreen(
                                         shape = RoundedCornerShape(12.dp),
                                         color = colors.accent.copy(alpha = 0.12f),
                                         border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.3f)),
-                                        modifier = Modifier.clickable { onOpenSearchWithTag(tag) },
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         ) {
-                                            Icon(Icons.Rounded.Search, null, tint = colors.accent, modifier = Modifier.size(14.dp))
-                                            Text("$tag · $count", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                            Row(
+                                                modifier = Modifier.clickable { onOpenSearchWithTag(tag) },
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                Icon(Icons.Rounded.Search, null, tint = colors.accent, modifier = Modifier.size(14.dp))
+                                                Text("$tag · $count", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = colors.accent.copy(alpha = 0.22f),
+                                                modifier = Modifier.clickable { onOpenTagInFeed(tag) },
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.PlayArrow,
+                                                    contentDescription = "沉浸刷 #$tag",
+                                                    tint = colors.accent,
+                                                    modifier = Modifier.padding(3.dp).size(14.dp),
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -539,7 +569,11 @@ fun LocalAiCenterScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = "待确认的 AI 建议标签（${suggestedTags.size}）",
+                            text = if (minConfidenceFilter > 0f) {
+                                "待确认的 AI 建议标签（${filteredSuggestedTags.size}/${suggestedTags.size}）"
+                            } else {
+                                "待确认的 AI 建议标签（${suggestedTags.size}）"
+                            },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                         )
@@ -557,6 +591,49 @@ fun LocalAiCenterScreen(
                     }
 
                     if (suggestedTags.isNotEmpty()) {
+                        // Confidence threshold filter pills
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            listOf(0f to "全部", 0.65f to "≥65%", 0.80f to "≥80% 高置信").forEach { (th, label) ->
+                                FilterChip(
+                                    selected = minConfidenceFilter == th,
+                                    onClick = {
+                                        minConfidenceFilter = th
+                                        selectedTagKeys = emptySet()
+                                    },
+                                    label = { Text(label, fontSize = 11.sp) },
+                                )
+                            }
+                        }
+
+                        // Per-tag group quick-accept chips
+                        if (suggestedTagGroups.size > 1 && !multiSelectTagsMode) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                suggestedTagGroups.forEach { (tagName, groupList) ->
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = colors.success.copy(alpha = 0.10f),
+                                        border = BorderStroke(1.dp, colors.success.copy(alpha = 0.30f)),
+                                        modifier = Modifier.clickable { viewModel.acceptAiTagsBatch(groupList) },
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.DoneAll, null, tint = colors.success, modifier = Modifier.size(13.dp))
+                                            Text("采纳全部 #$tagName (${groupList.size})", fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         if (!multiSelectTagsMode) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -564,20 +641,22 @@ fun LocalAiCenterScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Button(
-                                    onClick = { viewModel.acceptAiTagsBatch(suggestedTags) },
+                                    onClick = { viewModel.acceptAiTagsBatch(filteredSuggestedTags) },
+                                    enabled = filteredSuggestedTags.isNotEmpty(),
                                     shape = RoundedCornerShape(12.dp),
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                     modifier = Modifier.weight(1.2f),
                                 ) {
                                     Icon(Icons.Rounded.DoneAll, null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("全部同意（${suggestedTags.size}）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("全部同意（${filteredSuggestedTags.size}）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                 }
                                 OutlinedButton(
                                     onClick = {
                                         multiSelectTagsMode = true
                                         selectedTagKeys = emptySet()
                                     },
+                                    enabled = filteredSuggestedTags.isNotEmpty(),
                                     shape = RoundedCornerShape(12.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                     modifier = Modifier.weight(0.8f),
@@ -722,10 +801,10 @@ fun LocalAiCenterScreen(
                         }
                     }
                 }
-                if (suggestedTags.size > displayedSuggestedTags.size) {
+                if (filteredSuggestedTags.size > displayedSuggestedTags.size) {
                     item {
                         Text(
-                            text = "还有 ${suggestedTags.size - displayedSuggestedTags.size} 条待确认建议，点击上方「全部同意」可一次性采纳全部 ${suggestedTags.size} 条。",
+                            text = "还有 ${filteredSuggestedTags.size - displayedSuggestedTags.size} 条待确认建议，点击上方「全部同意」可一次性采纳全部 ${filteredSuggestedTags.size} 条。",
                             style = MaterialTheme.typography.labelSmall,
                             color = colors.textSecondary,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),

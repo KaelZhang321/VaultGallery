@@ -132,7 +132,9 @@ import androidx.compose.ui.unit.sp
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import com.vaultgallery.app.cloud.SyncProgressState
+import com.vaultgallery.app.data.BatchTagMode
 import com.vaultgallery.app.data.GalleryLayoutMode
+import com.vaultgallery.app.data.MediaOrganizeUtils
 import com.vaultgallery.app.data.MediaType
 import com.vaultgallery.app.data.SealMediaFile
 import com.vaultgallery.app.data.SealScanResult
@@ -216,6 +218,9 @@ fun VaultGridScreen(
     onBatchFavorite: (List<UnifiedLibraryItem>, Boolean) -> Unit,
     onBatchMoveFolder: (List<VaultMediaEntity>, String?) -> Unit,
     onBatchUpdateTags: (List<VaultMediaEntity>, String) -> Unit = { _, _ -> },
+    onBatchModifyTags: (List<VaultMediaEntity>, String, BatchTagMode) -> Unit = { list, raw, _ -> onBatchUpdateTags(list, raw) },
+    onBatchCleanFilenames: (List<UnifiedLibraryItem>) -> Unit = {},
+    onLaunchFilteredFeed: (label: String, videoKeys: List<String>) -> Unit = { _, _ -> },
     onBatchExport: (List<VaultMediaEntity>) -> Unit,
     onBatchDelete: (List<UnifiedLibraryItem>) -> Unit,
     onBatchTrash: (List<UnifiedLibraryItem>, permanentVaultDelete: Boolean) -> Unit = { list, _ -> onBatchDelete(list) },
@@ -234,6 +239,7 @@ fun VaultGridScreen(
     var showSealPathDialog by remember { mutableStateOf(false) }
     var showTransferSheet by remember { mutableStateOf(false) }
     var showTagsDialog by remember { mutableStateOf(false) }
+    var showCleanNamesDialog by remember { mutableStateOf(false) }
     var sealPendingImport by remember { mutableStateOf<List<SealMediaFile>?>(null) }
     var itemPendingRename by remember { mutableStateOf<UnifiedLibraryItem?>(null) }
     var itemPendingSingleTrash by remember { mutableStateOf<UnifiedLibraryItem?>(null) }
@@ -383,6 +389,11 @@ fun VaultGridScreen(
                                     ) {
                                         Icon(Icons.Default.AutoAwesome, contentDescription = "查找相似画面", tint = colors.info)
                                     }
+                                }
+                            }
+                            if (selectedItems.size > 1) {
+                                IconButton(onClick = { showCleanNamesDialog = true }) {
+                                    Icon(Icons.Default.CleaningServices, contentDescription = "批量清洗文件名", tint = colors.info)
                                 }
                             }
                             if (selectedSealItems.isNotEmpty()) {
@@ -744,6 +755,40 @@ fun VaultGridScreen(
                         leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(15.dp)) },
                         label = { Text("全部目录", fontSize = 12.sp) },
                     )
+                    val filteredVideoKeys = remember(items) {
+                        items.filter { it.mediaType == MediaType.VIDEO }.map { it.key }
+                    }
+                    val hasScopedFilter = selectedFolderId != null ||
+                        filter != MediaFilter.ALL ||
+                        searchQuery.isNotBlank() ||
+                        durationFilter != DurationFilter.ALL
+                    if (hasScopedFilter && filteredVideoKeys.isNotEmpty()) {
+                        val scopeLabel = when {
+                            searchQuery.isNotBlank() -> "搜索：${searchQuery.trim().take(10)}"
+                            selectedFolderId != null -> folders.firstOrNull { it.id == selectedFolderId }?.name ?: "文件夹"
+                            filter != MediaFilter.ALL -> filter.label
+                            else -> durationFilter.label
+                        }
+                        AssistChip(
+                            onClick = { onLaunchFilteredFeed(scopeLabel, filteredVideoKeys) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Default.PlayCircleOutline,
+                                    contentDescription = null,
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                            label = {
+                                Text(
+                                    "沉浸刷当前（${filteredVideoKeys.size}）",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.accent,
+                                )
+                            },
+                        )
+                    }
                     folders.forEach { folder ->
                         Box(
                             modifier = Modifier.combinedClickable(
@@ -1250,6 +1295,11 @@ fun VaultGridScreen(
                                     else "• ${selectedVaultItems.size} 个加密文件将移入加密回收站保留 30 天，可随时无损还原\n"
                                 )
                             }
+                            if (selectedItems.size > 1) {
+                                IconButton(onClick = { showCleanNamesDialog = true }) {
+                                    Icon(Icons.Default.CleaningServices, contentDescription = "批量清洗文件名", tint = colors.info)
+                                }
+                            }
                             if (selectedSealItems.isNotEmpty()) {
                                 append("• ${selectedSealItems.size} 个本地目录明文文件将从磁盘移除")
                             }
@@ -1547,24 +1597,41 @@ fun VaultGridScreen(
     }
 
     if (showTagsDialog && selectedVaultItems.isNotEmpty()) {
-        val initialTags = remember(selectedVaultItems) {
-            if (selectedVaultItems.size == 1) selectedVaultItems.first().tags else ""
+        val isSingle = selectedVaultItems.size == 1
+        var tagMode by remember(selectedVaultItems) {
+            mutableStateOf(if (isSingle) BatchTagMode.REPLACE else BatchTagMode.ADD)
         }
-        var tagsDraft by remember(initialTags) { mutableStateOf(initialTags) }
+        val initialTags = remember(selectedVaultItems, tagMode) {
+            if (isSingle && tagMode == BatchTagMode.REPLACE) selectedVaultItems.first().tags else ""
+        }
+        var tagsDraft by remember(initialTags, tagMode) { mutableStateOf(initialTags) }
         AlertDialog(
             onDismissRequest = { showTagsDialog = false },
-            title = { Text("设置标签（${selectedVaultItems.size} 项）") },
+            title = { Text("批量整理标签（${selectedVaultItems.size} 项）") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        BatchTagMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = tagMode == mode,
+                                onClick = { tagMode = mode },
+                                label = { Text(mode.label, fontSize = 11.sp) },
+                            )
+                        }
+                    }
                     OutlinedTextField(
                         value = tagsDraft,
                         onValueChange = { tagsDraft = it },
-                        label = { Text("标签（逗号分隔，如：旅行, 4K, 收藏）") },
+                        label = { Text("标签（逗号或空格分隔，如：旅行, 4K, 收藏）") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
-                        text = "设置后可直接在影库顶部搜索框按标签关键词秒搜，并随云端清单加密同步。",
+                        text = when (tagMode) {
+                            BatchTagMode.ADD -> "保留每项原有标签，并批量追加输入的新标签。"
+                            BatchTagMode.REMOVE -> "仅从所选项中移除输入的指定标签，不影响其它标签。"
+                            BatchTagMode.REPLACE -> "用当前输入完全替换所选项的标签（留空即清空）。"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textSecondary,
                     )
@@ -1573,16 +1640,77 @@ fun VaultGridScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        onBatchUpdateTags(selectedVaultItems, tagsDraft)
+                        onBatchModifyTags(selectedVaultItems, tagsDraft, tagMode)
                         showTagsDialog = false
                         selectedKeys = emptySet()
                     }
                 ) {
-                    Text("保存", color = colors.accent)
+                    Text("应用", color = colors.accent)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showTagsDialog = false }) { Text("取消") }
+            },
+        )
+    }
+
+    if (showCleanNamesDialog && selectedItems.isNotEmpty()) {
+        val previewPairs = remember(selectedItems) {
+            selectedItems.mapNotNull { item ->
+                val cleaned = MediaOrganizeUtils.cleanVideoTitle(item.title)
+                if (cleaned != item.title && cleaned.isNotBlank()) item.title to cleaned else null
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showCleanNamesDialog = false },
+            title = { Text("批量清洗文件名（${previewPairs.size}/${selectedItems.size} 项可优化）") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "自动去除 yt-dlp 尾部 [视频ID]、编码后缀及多余下划线：",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                    if (previewPairs.isEmpty()) {
+                        Text(
+                            text = "所选视频名称已经很规范，无需清洗。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.success,
+                        )
+                    } else {
+                        previewPairs.take(5).forEach { (oldName, newName) ->
+                            Text(
+                                text = "• ${oldName.take(26)} → ${newName.take(26)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (previewPairs.size > 5) {
+                            Text(
+                                text = "…及其他 ${previewPairs.size - 5} 项",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.textSecondary,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = previewPairs.isNotEmpty(),
+                    onClick = {
+                        onBatchCleanFilenames(selectedItems)
+                        showCleanNamesDialog = false
+                        selectedKeys = emptySet()
+                    }
+                ) {
+                    Text("确认清洗", color = colors.accent)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCleanNamesDialog = false }) { Text("取消") }
             },
         )
     }

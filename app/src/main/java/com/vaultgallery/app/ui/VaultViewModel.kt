@@ -20,11 +20,13 @@ import com.vaultgallery.app.cloud.SyncProgressState
 import com.vaultgallery.app.cloud.VaultSyncManager
 import com.vaultgallery.app.crypto.VaultMode
 import com.vaultgallery.app.data.AiTagStatus
+import com.vaultgallery.app.data.BatchTagMode
 import com.vaultgallery.app.data.GalleryLayoutMode
 import com.vaultgallery.app.data.LocalMediaMetaEntity
 import com.vaultgallery.app.data.LocalPlaybackProgress
 import com.vaultgallery.app.data.MediaAiTagEntity
 import com.vaultgallery.app.data.MediaBookmarkEntity
+import com.vaultgallery.app.data.MediaOrganizeUtils
 import com.vaultgallery.app.data.MediaType
 import com.vaultgallery.app.data.SealMediaFile
 import com.vaultgallery.app.data.SealScanResult
@@ -130,6 +132,7 @@ enum class FeedSourceFilter(val label: String) {
     SEAL("Seal"),
     VAULT("保险箱"),
     FAVORITES("喜欢"),
+    UNFINISHED("未看完"),
 }
 
 data class UnifiedLibraryItem(
@@ -419,6 +422,8 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
     val pendingFeedStartKey: StateFlow<String?> = _pendingFeedStartKey.asStateFlow()
 
     private val _customFeedKeys = MutableStateFlow<List<String>?>(null)
+    private val _customFeedLabel = MutableStateFlow<String?>(null)
+    val customFeedLabel: StateFlow<String?> = _customFeedLabel.asStateFlow()
 
     val allUnifiedLibraryItems: StateFlow<List<UnifiedLibraryItem>> = combine(
         allMedia,
@@ -599,6 +604,14 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
             FeedSourceFilter.SEAL -> allVids.filter { !it.isEncryptedVault }
             FeedSourceFilter.VAULT -> allVids.filter { it.isEncryptedVault }
             FeedSourceFilter.FAVORITES -> allVids.filter { it.isFavorite }
+            FeedSourceFilter.UNFINISHED -> {
+                val progressMap = localPlaybackProgress.value
+                allVids.filter { vid ->
+                    val pos = vid.vaultEntity?.lastPositionMs ?: progressMap[vid.sealFile?.path]?.positionMs ?: 0L
+                    val dur = vid.durationMs
+                    pos > 2_000L && (dur <= 0L || pos < (dur * 0.95).toLong())
+                }
+            }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -1352,15 +1365,117 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun batchModifyTags(items: List<VaultMediaEntity>, rawTags: String, mode: BatchTagMode) {
+        if (items.isEmpty()) return
+        if (mode != BatchTagMode.REPLACE && MediaOrganizeUtils.parseTagList(rawTags).isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            items.forEach { entity ->
+                val updated = MediaOrganizeUtils.applyTagOperation(entity.tags, rawTags, mode)
+                container.repository.updateTags(entity.id, updated)
+            }
+            val msg = when (mode) {
+                BatchTagMode.ADD -> "已为 ${items.size} 项追加标签"
+                BatchTagMode.REMOVE -> "已从 ${items.size} 项移除指定标签"
+                BatchTagMode.REPLACE -> "已更新 ${items.size} 项标签"
+            }
+            _events.emit(VaultUiEvent.ShowMessage(msg))
+            container.syncManager.enqueueAutoBackupIfEnabled()
+        }
+    }
+
+    fun batchCleanFilenames(items: List<UnifiedLibraryItem>) {
+        if (items.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            var vaultRenamed = 0
+            var sealRenamed = 0
+            items.forEach { item ->
+                val cleaned = MediaOrganizeUtils.cleanVideoTitle(item.title)
+                if (cleaned.isBlank() || cleaned == item.title) return@forEach
+                val vault = item.vaultEntity
+                val seal = item.sealFile
+                when {
+                    vault != null -> {
+                        container.repository.renameItem(vault.id, cleaned)
+                        vaultRenamed++
+                    }
+                    seal != null -> {
+                        val renamed = container.sealRepository.renameFile(seal.file, cleaned)
+                        if (renamed != null) {
+                            if (seal.isFavorite) {
+                                container.preferences.removeFavoriteSealPaths(listOf(seal.path))
+                                container.preferences.toggleFavoriteSealPath(renamed.absolutePath)
+                            }
+                            val prevProg = localPlaybackProgress.value[seal.path]
+                            if (prevProg != null) {
+                                container.preferences.removeLocalPlaybackProgress(listOf(seal.path))
+                                container.preferences.saveLocalPlaybackProgress(
+                                    renamed.absolutePath,
+                                    prevProg.positionMs,
+                                    prevProg.durationMs,
+                                )
+                            }
+                            sealRenamed++
+                        }
+                    }
+                }
+            }
+            val total = vaultRenamed + sealRenamed
+            if (sealRenamed > 0) refreshSealFolder()
+            if (vaultRenamed > 0) container.syncManager.enqueueAutoBackupIfEnabled()
+            val msg = if (total > 0) {
+                "已清洗重命名 $total 项文件名"
+            } else {
+                "所选文件名已很规范，无需清洗"
+            }
+            _events.emit(VaultUiEvent.ShowMessage(msg))
+        }
+    }
+
     fun setFeedSourceFilter(source: FeedSourceFilter) {
         _customFeedKeys.value = null
+        _customFeedLabel.value = null
         _feedSourceFilter.value = source
     }
 
-    fun openSimilarKeysInFeed(keys: List<String>) {
+    fun clearCustomFeed() {
+        _customFeedKeys.value = null
+        _customFeedLabel.value = null
+    }
+
+    fun openScopedKeysInFeed(label: String, keys: List<String>) {
         if (keys.isEmpty()) return
+        _customFeedLabel.value = label
         _customFeedKeys.value = keys
         _pendingFeedStartKey.value = keys.first()
+    }
+
+    fun openSimilarKeysInFeed(keys: List<String>) {
+        openScopedKeysInFeed("相似画面连播", keys)
+    }
+
+    fun openTagInFeed(tag: String): Boolean {
+        val normalized = tag.trim().removePrefix("#").lowercase()
+        if (normalized.isEmpty()) return false
+        val aiMatchedKeys = aiActiveTags.value
+            .filter { it.tag.equals(normalized, ignoreCase = true) }
+            .map { it.mediaKey }
+            .toSet()
+        val matchedVideoKeys = allUnifiedVideos.value
+            .filter { vid ->
+                vid.key in aiMatchedKeys ||
+                    vid.vaultEntity?.tags?.let { raw ->
+                        MediaOrganizeUtils.parseTagList(raw).any { it.equals(normalized, ignoreCase = true) }
+                    } == true
+            }
+            .map { it.key }
+        if (matchedVideoKeys.isEmpty()) {
+            viewModelScope.launch {
+                _events.emit(VaultUiEvent.ShowMessage("标签 #$tag 下暂无可播放的视频"))
+            }
+            return false
+        }
+        openScopedKeysInFeed("#$tag", matchedVideoKeys)
+        return true
     }
 
     fun setFeedShuffleMode(shuffle: Boolean) {

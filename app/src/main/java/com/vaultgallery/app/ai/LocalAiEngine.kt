@@ -36,6 +36,7 @@ data class AiSemanticSearchHit(
     val bestTimestampMs: Long,
     val score: Float,
     val matchedReason: String,
+    val matchedTimestampsMs: List<Long> = listOf(bestTimestampMs),
 )
 
 data class AiIndexProgressState(
@@ -327,22 +328,22 @@ class LocalVisualAiEngine(
             if (queryVec != null) {
                 for ((mediaKey, frames) in neuralFrames.groupBy { it.mediaKey }) {
                     if (mediaKey !in itemMap) continue
-                    var bestScore = -1f
-                    var bestTs = 0L
-                    for (frame in frames) {
-                        val sim = cosineSimilarity(queryVec, dequantizeSq8(frame.vectorSq8, frame.scale))
-                        if (sim > bestScore) {
-                            bestScore = sim
-                            bestTs = frame.timestampMs
-                        }
-                    }
+                    val scoredFrames = frames.map { frame ->
+                        frame.timestampMs to cosineSimilarity(queryVec, dequantizeSq8(frame.vectorSq8, frame.scale))
+                    }.sortedByDescending { it.second }
+                    val best = scoredFrames.firstOrNull() ?: continue
+                    val bestScore = best.second
                     // SigLIP 2 cosine scores typically peak around 0.14..0.38 for true semantic matches
                     if (bestScore >= 0.14f) {
+                        val topTimestamps = pickDistinctTimestamps(
+                            scoredFrames.filter { it.second >= max(0.14f, bestScore * 0.85f) }.map { it.first },
+                        )
                         hitsByMedia[mediaKey] = AiSemanticSearchHit(
                             mediaKey = mediaKey,
-                            bestTimestampMs = bestTs,
+                            bestTimestampMs = best.first,
                             score = bestScore,
                             matchedReason = "SigLIP 2 语义匹配 ${(bestScore * 100).roundToInt()}%",
+                            matchedTimestampsMs = topTimestamps.ifEmpty { listOf(best.first) },
                         )
                     }
                 }
@@ -362,6 +363,7 @@ class LocalVisualAiEngine(
                 var bestTs = 0L
                 var bestConceptLabel = ""
 
+                val scoredVisualTs = ArrayList<Pair<Long, Float>>()
                 for (concept in matchedConcepts) {
                     if (concept.metaMatcher != null) {
                         val metaScore = concept.metaMatcher.invoke(item)
@@ -375,6 +377,9 @@ class LocalVisualAiEngine(
                         for (frame in frames) {
                             val vec = dequantizeSq8(frame.vectorSq8, frame.scale)
                             val s = concept.frameScorer.invoke(vec)
+                            if (s >= 0.42f) {
+                                scoredVisualTs.add(frame.timestampMs to s)
+                            }
                             if (s > bestScore) {
                                 bestScore = s
                                 bestTs = frame.timestampMs
@@ -385,16 +390,35 @@ class LocalVisualAiEngine(
                 }
 
                 if (bestScore >= 0.42f) {
+                    val topTimestamps = pickDistinctTimestamps(
+                        scoredVisualTs.sortedByDescending { it.second }.map { it.first },
+                    )
                     hitsByMedia[mediaKey] = AiSemanticSearchHit(
                         mediaKey = mediaKey,
                         bestTimestampMs = bestTs,
                         score = bestScore,
                         matchedReason = "AI 识别 · $bestConceptLabel",
+                        matchedTimestampsMs = topTimestamps.ifEmpty { listOf(bestTs) },
                     )
                 }
             }
         }
         hitsByMedia.values.sortedByDescending { it.score }.take(limit)
+    }
+
+    private fun pickDistinctTimestamps(
+        rankedTimestampsMs: List<Long>,
+        minGapMs: Long = 3_000L,
+        maxCount: Int = 3,
+    ): List<Long> {
+        val picked = ArrayList<Long>(maxCount)
+        for (ts in rankedTimestampsMs) {
+            if (picked.none { abs(it - ts) < minGapMs }) {
+                picked.add(ts)
+                if (picked.size >= maxCount) break
+            }
+        }
+        return picked
     }
 
     private suspend fun extractEmbeddingsAndTags(

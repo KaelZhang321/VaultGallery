@@ -104,9 +104,10 @@ fun GlobalSearchScreen(
     initialQuery: String = "",
     onBack: () -> Unit,
     onOpenVaultMedia: (mediaId: String, seekMs: Long) -> Unit,
-    onOpenSealMedia: (String) -> Unit,
+    onOpenSealMedia: (path: String, seekMs: Long) -> Unit,
     onSelectFolderAndReturn: (String) -> Unit,
     onOpenAiCenter: () -> Unit = {},
+    onPlayKeysInFeed: (label: String, videoKeys: List<String>) -> Unit = { _, _ -> },
 ) {
     val allItems by viewModel.allUnifiedLibraryItems.collectAsState()
     val folders by viewModel.folders.collectAsState()
@@ -557,42 +558,109 @@ fun GlobalSearchScreen(
 
                         if (aiSemanticHits.isNotEmpty()) {
                             item {
-                                SearchGroupHeader("✨ AI 语义画面命中（直达对应秒数）", aiSemanticHits.size)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    SearchGroupHeader("✨ AI 语义画面命中（直达对应秒数）", aiSemanticHits.size)
+                                    val aiVideoKeys = aiSemanticHits.mapNotNull { hit ->
+                                        itemByKey[hit.mediaKey]?.takeIf { it.mediaType == MediaType.VIDEO }?.key
+                                    }
+                                    if (aiVideoKeys.isNotEmpty()) {
+                                        TextButton(
+                                            onClick = { onPlayKeysInFeed("AI 搜片：$trimmed", aiVideoKeys) },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.PlayCircleOutline, null, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("沉浸刷连播", fontSize = 11.sp)
+                                        }
+                                    }
+                                }
                             }
                             items(aiSemanticHits, key = { "ai:${it.mediaKey}" }) { hit ->
                                 val item = itemByKey[hit.mediaKey] ?: return@items
+                                fun openAt(tsMs: Long) {
+                                    if (trimmed.isNotEmpty()) viewModel.addRecentSearch(trimmed)
+                                    item.vaultEntity?.let { onOpenVaultMedia(it.id, tsMs) }
+                                        ?: item.sealFile?.let { onOpenSealMedia(it.path, tsMs) }
+                                }
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(14.dp))
-                                        .clickable {
-                                            if (trimmed.isNotEmpty()) viewModel.addRecentSearch(trimmed)
-                                            item.vaultEntity?.let { onOpenVaultMedia(it.id, hit.bestTimestampMs) }
-                                                ?: item.sealFile?.let { onOpenSealMedia(it.path) }
-                                        },
+                                        .clickable { openAt(hit.bestTimestampMs) },
                                     shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainer,
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                                 ) {
-                                    Row(
+                                    Column(
                                         modifier = Modifier.padding(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        Icon(Icons.Rounded.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                            Text(
-                                                text = item.title,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Medium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            Text(
-                                                text = "${hit.matchedReason} · 匹配于 ${formatDuration(hit.bestTimestampMs)}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.primary,
-                                            )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(
+                                                    text = item.title,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    text = "${hit.matchedReason} · 最佳匹配 ${formatDuration(hit.bestTimestampMs)}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                )
+                                            }
+                                        }
+                                        if (hit.matchedTimestampsMs.isNotEmpty() && item.mediaType == MediaType.VIDEO) {
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                hit.matchedTimestampsMs.forEachIndexed { idx, tsMs ->
+                                                    Surface(
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = if (idx == 0) {
+                                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                                        } else {
+                                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                                        },
+                                                        border = BorderStroke(
+                                                            1.dp,
+                                                            MaterialTheme.colorScheme.primary.copy(alpha = if (idx == 0) 0.45f else 0.2f),
+                                                        ),
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .clickable { openAt(tsMs) },
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                        ) {
+                                                            Icon(
+                                                                Icons.Rounded.PlayCircleOutline,
+                                                                contentDescription = null,
+                                                                tint = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier.size(13.dp),
+                                                            )
+                                                            Text(
+                                                                text = "空降 ${formatDuration(tsMs)}",
+                                                                fontSize = 11.sp,
+                                                                fontWeight = if (idx == 0) FontWeight.SemiBold else FontWeight.Medium,
+                                                                color = MaterialTheme.colorScheme.onSurface,
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -724,7 +792,7 @@ fun GlobalSearchScreen(
                                     onClick = {
                                         if (trimmed.isNotEmpty()) viewModel.addRecentSearch(trimmed)
                                         item.vaultEntity?.let { onOpenVaultMedia(it.id, -1L) }
-                                            ?: item.sealFile?.let { onOpenSealMedia(it.path) }
+                                            ?: item.sealFile?.let { onOpenSealMedia(it.path, -1L) }
                                     },
                                 )
                             }
@@ -740,7 +808,7 @@ fun GlobalSearchScreen(
                                     onClick = {
                                         if (trimmed.isNotEmpty()) viewModel.addRecentSearch(trimmed)
                                         item.vaultEntity?.let { onOpenVaultMedia(it.id, -1L) }
-                                            ?: item.sealFile?.let { onOpenSealMedia(it.path) }
+                                            ?: item.sealFile?.let { onOpenSealMedia(it.path, -1L) }
                                     },
                                 )
                             }
