@@ -65,9 +65,19 @@ enum class SubtitleBgPreset(val label: String, val argb: Int) {
     SOLID_BLACK("实色黑", 0xE6000000.toInt()),
 }
 
+enum class UnlockMethod(val key: String, val label: String) {
+    BIOMETRIC("BIOMETRIC", "指纹 / 面容解锁"),
+    PASSWORD("PASSWORD", "密码解锁");
+
+    companion object {
+        fun fromKey(key: String?): UnlockMethod? = entries.firstOrNull { it.key == key }
+    }
+}
+
 data class VaultSettingsState(
     val autoLockOnBackground: Boolean = true,
     val backgroundLockGraceMinutes: Int = 5, // 0 = immediate, 1 / 5 / 10 / 30 min grace period
+    val lastUnlockMethod: UnlockMethod? = null,
     val flagSecureEnabled: Boolean = true,
     val autoBackupEnabled: Boolean = true,
     val wifiOnlyBackup: Boolean = true,
@@ -130,6 +140,7 @@ class VaultPreferences(private val context: Context) {
     private object Keys {
         val AUTO_LOCK = booleanPreferencesKey("auto_lock_on_background")
         val BACKGROUND_LOCK_GRACE_MIN = intPreferencesKey("background_lock_grace_minutes")
+        val LAST_UNLOCK_METHOD = stringPreferencesKey("last_unlock_method")
         val FLAG_SECURE = booleanPreferencesKey("flag_secure_enabled")
         val AUTO_BACKUP = booleanPreferencesKey("auto_backup_enabled")
         val WIFI_ONLY = booleanPreferencesKey("wifi_only_backup")
@@ -200,6 +211,7 @@ class VaultPreferences(private val context: Context) {
         VaultSettingsState(
             autoLockOnBackground = prefs[Keys.AUTO_LOCK] ?: true,
             backgroundLockGraceMinutes = prefs[Keys.BACKGROUND_LOCK_GRACE_MIN] ?: 5,
+            lastUnlockMethod = UnlockMethod.fromKey(prefs[Keys.LAST_UNLOCK_METHOD]),
             flagSecureEnabled = prefs[Keys.FLAG_SECURE] ?: true,
             autoBackupEnabled = prefs[Keys.AUTO_BACKUP] ?: true,
             wifiOnlyBackup = prefs[Keys.WIFI_ONLY] ?: true,
@@ -258,6 +270,10 @@ class VaultPreferences(private val context: Context) {
 
     suspend fun setBackgroundLockGraceMinutes(minutes: Int) {
         context.vaultDataStore.edit { it[Keys.BACKGROUND_LOCK_GRACE_MIN] = minutes.coerceIn(0, 120) }
+    }
+
+    suspend fun setLastUnlockMethod(method: UnlockMethod) {
+        context.vaultDataStore.edit { it[Keys.LAST_UNLOCK_METHOD] = method.key }
     }
 
     suspend fun setFlagSecureEnabled(enabled: Boolean) {

@@ -21,6 +21,7 @@ import com.vaultgallery.app.data.SubtitleColorPreset
 import com.vaultgallery.app.data.SubtitleSizePreset
 import com.vaultgallery.app.data.SyncStatus
 import com.vaultgallery.app.data.ThemeMode
+import com.vaultgallery.app.data.UnlockMethod
 import com.vaultgallery.app.data.VaultFolderEntity
 import com.vaultgallery.app.data.VaultMediaEntity
 import com.vaultgallery.app.data.VaultSettingsState
@@ -39,6 +40,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -208,7 +210,11 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    private val _settingsLoaded = MutableStateFlow(false)
+    val settingsLoaded: StateFlow<Boolean> = _settingsLoaded.asStateFlow()
+
     val settings: StateFlow<VaultSettingsState> = container.preferences.settingsFlow
+        .onEach { _settingsLoaded.value = true }
         .stateIn(viewModelScope, SharingStarted.Eagerly, VaultSettingsState())
 
     val localPlaybackProgress: StateFlow<Map<String, LocalPlaybackProgress>> =
@@ -597,6 +603,9 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
                 if (mode == VaultMode.LOCKED) {
                     _authError.value = "密码不正确"
                 } else {
+                    if (mode == VaultMode.REAL) {
+                        container.preferences.setLastUnlockMethod(UnlockMethod.PASSWORD)
+                    }
                     refreshBiometricStatus()
                     _decoyConfigured.value = container.keyManager.isDecoyConfigured()
                 }
@@ -1478,9 +1487,16 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun recordLastUnlockMethod(method: UnlockMethod) {
+        viewModelScope.launch {
+            container.preferences.setLastUnlockMethod(method)
+        }
+    }
+
     fun disableBiometric() {
         container.keyManager.disableBiometric()
         refreshBiometricStatus()
+        recordLastUnlockMethod(UnlockMethod.PASSWORD)
     }
 
     fun setAutoLockOnBackground(enabled: Boolean) {

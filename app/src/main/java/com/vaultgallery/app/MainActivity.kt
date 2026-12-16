@@ -41,6 +41,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -63,6 +64,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.vaultgallery.app.crypto.VaultMode
 import com.vaultgallery.app.data.ThemeMode
+import com.vaultgallery.app.data.UnlockMethod
 import com.vaultgallery.app.security.AppIconDisguiseManager
 import com.vaultgallery.app.security.PanicLockSensorMonitor
 import com.vaultgallery.app.ui.DriveAuthAction
@@ -151,6 +153,7 @@ class MainActivity : FragmentActivity() {
 
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
+            val settingsLoaded by viewModel.settingsLoaded.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
             val useDarkTheme = when (settings.themeMode) {
                 ThemeMode.SYSTEM -> systemDark
@@ -295,6 +298,7 @@ class MainActivity : FragmentActivity() {
                     }
 
                     VaultGateState.LOCKED -> {
+                        var forcePasswordTrigger by remember { mutableIntStateOf(0) }
                         Scaffold(
                             containerColor = Color.Transparent,
                             contentColor = VaultTheme.colors.textPrimary,
@@ -305,12 +309,16 @@ class MainActivity : FragmentActivity() {
                                     isBusy = isBusyAuth,
                                     authError = authError,
                                     biometricEnabled = biometricEnabled,
+                                    lastUnlockMethod = settings.lastUnlockMethod,
+                                    settingsLoaded = settingsLoaded,
+                                    forcePasswordTrigger = forcePasswordTrigger,
                                     onUnlockWithPassword = { viewModel.unlockWithPassword(it) },
                                     onTriggerBiometric = {
                                         promptBiometricUnlock(
+                                            onFallbackToPassword = { forcePasswordTrigger++ },
                                             onError = { msg ->
                                                 coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
-                                            }
+                                            },
                                         )
                                     },
                                     onClearError = { viewModel.clearAuthError() },
@@ -928,6 +936,7 @@ class MainActivity : FragmentActivity() {
                         runCatching {
                             vaultApp.container.keyManager.saveBiometricWrappedVmk(authedCipher)
                             viewModel.refreshBiometricStatus()
+                            viewModel.recordLastUnlockMethod(UnlockMethod.BIOMETRIC)
                             onDone("已开启生物识别快捷解锁")
                         }.onFailure {
                             onDone("保存生物识别密钥失败: ${it.localizedMessage}")
@@ -955,10 +964,14 @@ class MainActivity : FragmentActivity() {
         prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
     }
 
-    private fun promptBiometricUnlock(onError: (String) -> Unit) {
+    private fun promptBiometricUnlock(
+        onFallbackToPassword: () -> Unit = {},
+        onError: (String) -> Unit,
+    ) {
         val cipher = vaultApp.container.keyManager.createBiometricDecryptCipher()
         if (cipher == null) {
             viewModel.refreshBiometricStatus()
+            onFallbackToPassword()
             onError("生物识别密钥已失效，请使用主密码解锁后重新开启")
             return
         }
@@ -972,15 +985,17 @@ class MainActivity : FragmentActivity() {
                     val authedCipher = result.cryptoObject?.cipher
                     val ok = authedCipher != null &&
                         vaultApp.container.keyManager.unlockWithBiometricCipher(authedCipher)
-                    if (!ok) {
+                    if (ok) {
+                        viewModel.recordLastUnlockMethod(UnlockMethod.BIOMETRIC)
+                    } else {
                         onError("生物识别解密失败，请使用主密码")
                     }
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
-                        errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON
-                    ) {
+                    if (errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON) {
+                        onFallbackToPassword()
+                    } else if (errorCode != BiometricPrompt.ERROR_USER_CANCELED) {
                         onError(errString.toString())
                     }
                 }
