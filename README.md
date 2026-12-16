@@ -12,6 +12,7 @@
 [![Platform](https://img.shields.io/badge/Android-8.0%2B%20(API%2026--35)-5AC8FA.svg?style=flat-square)](https://developer.android.com/)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0%20%7C%20Compose%20%7C%20Media3-7565E8.svg?style=flat-square)](https://kotlinlang.org/)
 [![ONNX Runtime](https://img.shields.io/badge/Offline%20AI-SigLIP%202%20ONNX-EAB15B.svg?style=flat-square)](https://onnxruntime.ai/)
+[![爱发电](https://img.shields.io/badge/爱发电-支持作者-946CE6.svg?style=flat-square)](https://ifdian.net/a/kaelzhang)
 
 <br/>
 
@@ -19,7 +20,7 @@
 
 <br/>
 
-**[⬇️ 直接下载最新 APK（v3.1.0 · arm64-v8a）](https://github.com/KaelZhang321/VaultGallery/releases/latest/download/VaultGallery-v3.1.0-arm64-v8a.apk)** &nbsp;·&nbsp; **[📦 前往 Releases 页面](https://github.com/KaelZhang321/VaultGallery/releases/latest)** &nbsp;·&nbsp; **[🌐 访问项目官网](https://kaelzhang321.github.io/VaultGallery/)**
+**[⬇️ 直接下载最新 APK（v3.1.0 · arm64-v8a）](https://github.com/KaelZhang321/VaultGallery/releases/latest/download/VaultGallery-v3.1.0-arm64-v8a.apk)** &nbsp;·&nbsp; **[📦 前往 Releases 页面](https://github.com/KaelZhang321/VaultGallery/releases/latest)** &nbsp;·&nbsp; **[🌐 访问项目官网](https://kaelzhang321.github.io/VaultGallery/)** &nbsp;·&nbsp; **[❤️ 爱发电赞助](https://ifdian.net/a/kaelzhang)**
 
 </div>
 
@@ -240,6 +241,22 @@ app/src/main/java/com/vaultgallery/app/
 - 下一代产品需求文档（v2.2 / v2.3 / v3.0 架构与 AI 规范）：[docs/PRD_V3_NEXT_GEN.md](./docs/PRD_V3_NEXT_GEN.md)
 - 早期竞品分析与产品基础规划：[docs/PRODUCT_ANALYSIS_AND_PRD.md](./docs/PRODUCT_ANALYSIS_AND_PRD.md)
 - 第三方开源依赖与许可证完整清单：[THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md)
+
+---
+
+## 赞助与支持 / Support & Sponsor
+
+**VaultGallery** 基于 GNU GPL-3.0 永久免费开源，**不包含任何广告、内购、功能锁或追踪 SDK**。如果你觉得这款应用帮到了你，欢迎通过以下任意方式支持项目持续维护（如适配最新 Android 版本、跟进 `yt-dlp` 解析器、优化端侧 AI 与硬件解码体验）：
+
+- ⭐ **点亮 Star / 分享推荐**：给仓库点一颗 Star，或推荐给同样注重隐私的朋友；
+- 🐛 **提交反馈 / 参与共建**：在 Issues 提交 Bug 报告、功能建议，或发起 Pull Request；
+- ☕ **爱发电请作者喝杯咖啡**（支持微信支付 / 支付宝，无需额外注册即可赞助）：
+
+<a href="https://ifdian.net/a/kaelzhang" target="_blank">
+  <img src="https://img.shields.io/badge/爱发电%20Afdian-赞助支持%20VaultGallery-946CE6?style=for-the-badge&logo=buymeacoffee&logoColor=white" alt="在爱发电支持 VaultGallery" />
+</a>
+
+> 也可以点击本仓库顶部或右侧栏的 **❤️ Sponsor** 按钮直达赞助页：`https://ifdian.net/a/kaelzhang`。所有赞助均完全自愿，感谢每一位支持者！
 
 ---
 
