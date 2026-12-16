@@ -69,6 +69,8 @@ object WebViewCookieExtractor {
 
     private val COMMON_COOKIE_URLS = listOf(
         "https://x.com",
+        "https://api.x.com",
+        "https://mobile.x.com",
         "https://twitter.com",
         "https://www.douyin.com",
         "https://m.douyin.com",
@@ -81,6 +83,8 @@ object WebViewCookieExtractor {
         "https://www.tiktok.com",
         "https://tiktok.com",
     )
+
+    private val X_AUTH_COOKIE_NAMES = setOf("auth_token", "ct0", "twid", "kdt", "guest_id")
 
     suspend fun extractAllCookies(
         context: Context,
@@ -130,9 +134,9 @@ object WebViewCookieExtractor {
             }
         }
 
-        val entries = merged.values.toList()
+        val entries = ensureXSubdomainAuthCookies(merged.values.toList())
         val content = buildNetscapeFileContent(entries)
-        val domains = entries.map { it.domain.trimStart('.') }.distinct().sorted()
+        val domains = entries.map { it.domain.trimStart('.').lowercase() }.distinct().sorted()
         CookieExtractSummary(
             netscapeContent = content,
             cookieCount = entries.size,
@@ -171,13 +175,33 @@ object WebViewCookieExtractor {
         val merged = LinkedHashMap<String, NetscapeCookieEntry>()
         parseNetscapeCookies(existingNetscapeText).forEach { merged[it.mergeKey()] = it }
         imported.forEach { merged[it.mergeKey()] = it }
-        val entries = merged.values.toList()
+        val entries = ensureXSubdomainAuthCookies(merged.values.toList())
         val domains = entries.map { it.domain.trimStart('.').lowercase() }.distinct().sorted()
         CookieExtractSummary(
             netscapeContent = buildNetscapeFileContent(entries),
             cookieCount = entries.size,
             domains = domains,
         )
+    }
+
+    /**
+     * yt-dlp's TwitterBaseIE sends authenticated GraphQL/v1.1 requests to `https://api.x.com/1.1/`.
+     * Ensure `auth_token`/`ct0` captured from `x.com` or `twitter.com` are always scoped to `.x.com`
+     * with `includeSubdomains = true` so `api.x.com` reliably receives them.
+     */
+    internal fun ensureXSubdomainAuthCookies(entries: List<NetscapeCookieEntry>): List<NetscapeCookieEntry> {
+        val map = LinkedHashMap<String, NetscapeCookieEntry>()
+        entries.forEach { map[it.mergeKey()] = it }
+
+        val xAuthEntries = entries.filter { entry ->
+            val root = toRootDomain(entry.domain)
+            (root == "x.com" || root == "twitter.com") && entry.name.lowercase() in X_AUTH_COOKIE_NAMES
+        }
+        for (entry in xAuthEntries) {
+            val onXDot = entry.copy(domain = ".x.com", includeSubdomains = true, path = "/")
+            map.putIfAbsent(onXDot.mergeKey(), onXDot)
+        }
+        return map.values.toList()
     }
 
     fun parseNetscapeCookies(rawText: String): List<NetscapeCookieEntry> {

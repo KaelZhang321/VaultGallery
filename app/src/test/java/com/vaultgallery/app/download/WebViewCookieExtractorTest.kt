@@ -50,6 +50,16 @@ class WebViewCookieExtractorTest {
     }
 
     @Test
+    fun mirrorsXAuthCookiesToDotXComForApiSubdomain() {
+        val imported = "# Netscape HTTP Cookie File\n" +
+            "#HttpOnly_twitter.com\tFALSE\t/\tTRUE\t1800000000\tauth_token\ttok123\n" +
+            "x.com\tFALSE\t/\tTRUE\t1800000000\tct0\tcsrf456\n"
+        val merged = WebViewCookieExtractor.mergeNetscapeCookieTexts("", imported).getOrThrow()
+        assertTrue(merged.netscapeContent.contains("#HttpOnly_.x.com\tTRUE\t/\tTRUE\t1800000000\tauth_token\ttok123\n"))
+        assertTrue(merged.netscapeContent.contains(".x.com\tTRUE\t/\tTRUE\t1800000000\tct0\tcsrf456\n"))
+    }
+
+    @Test
     fun convertsChromeMicrosecondsToUnixEpochSeconds() {
         // 2026-01-01T00:00:00Z = 1767225600 Unix sec -> Chrome microsec = (1767225600 + 11644473600) * 1_000_000
         val chromeMicros = (1_767_225_600L + 11_644_473_600L) * 1_000_000L

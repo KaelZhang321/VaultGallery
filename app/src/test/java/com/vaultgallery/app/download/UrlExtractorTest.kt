@@ -31,4 +31,31 @@ class UrlExtractorTest {
     fun returnsNullOnPlainTextWithoutUrl() {
         assertNull(UrlExtractor.extractFirstUrl("这里没有任何链接 12345"))
     }
+
+    @Test
+    fun prefersDeepXStatusUrlOverBareRootDomainAndStripsInvisibleBidiChars() {
+        val bidiShared = "Check this out https://x.com/\u200Eelonmusk/status/1899123456789?s=20&amp;t=abc"
+        assertEquals(
+            "https://x.com/elonmusk/status/1899123456789?s=20&t=abc",
+            UrlExtractor.extractFirstUrl(bidiShared),
+        )
+
+        val multiWithRootFirst = "Shared from https://x.com/ — watch https://x.com/user/status/1234567890?s=20"
+        assertEquals(
+            listOf("https://x.com/user/status/1234567890?s=20"),
+            UrlExtractor.extractUrls(multiWithRootFirst),
+        )
+        assertEquals(
+            "https://x.com/user/status/1234567890?s=20&t=9",
+            UrlExtractor.extractBestUrl("https://x.com/", "<a href=\"https://x.com/user/status/1234567890?s=20&amp;t=9\">link</a>"),
+        )
+    }
+
+    @Test
+    fun detectsRootDomainOnlyUrls() {
+        assertEquals(true, UrlExtractor.isRootDomainOnly("https://x.com"))
+        assertEquals(true, UrlExtractor.isRootDomainOnly("https://x.com/"))
+        assertEquals(false, UrlExtractor.isRootDomainOnly("https://x.com/user/status/12345"))
+        assertEquals(false, UrlExtractor.isRootDomainOnly("https://v.douyin.com/iRNB8x9k/"))
+    }
 }

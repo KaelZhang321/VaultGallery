@@ -133,23 +133,61 @@ private data class RawYtDlpFormat(
 )
 
 /**
- * Pure URL extractor modeled after Seal's `matchUrlFromSharedText`.
+ * Pure URL extractor modeled after Seal's `matchUrlFromSharedText`, hardened for
+ * X/Twitter invisible bidi chars, multi-URL share payloads (preferring deep media/status
+ * URLs over bare root domains), HTML entities, and CJK no-space share texts.
  */
 object UrlExtractor {
+    private val INVISIBLE_FORMAT_CHARS = Regex("[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD]")
     private val URL_REGEX = Regex("""https?://[^\s"'<>()\[\]{}\u0080-\uFFFF]+""", RegexOption.IGNORE_CASE)
+    private val MEDIA_PATH_HINT_REGEX = Regex(
+        """/(status|statuses|video|videos|reel|reels|shorts|watch|share|note|slides|BV[0-9A-Za-z]+|t/|i/)|://(v\.douyin\.com|youtu\.be|b23\.tv|t\.co|vm\.tiktok\.com|vt\.tiktok\.com)/.+""",
+        RegexOption.IGNORE_CASE,
+    )
 
     fun extractUrls(rawText: String): List<String> {
         if (rawText.isBlank()) return emptyList()
-        return URL_REGEX.findAll(rawText)
+        val normalized = rawText
+            .replace(INVISIBLE_FORMAT_CHARS, "")
+            .replace("&amp;", "&")
+        val all = URL_REGEX.findAll(normalized)
             .map { match ->
                 match.value.trimEnd('.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\'')
             }
             .filter { it.length > 10 }
             .distinct()
             .toList()
+        if (all.size <= 1) return all
+
+        // If share text includes both a bare root domain (e.g. https://x.com/) and a real content URL,
+        // drop the bare root domains and order media/status URLs first.
+        val nonRoot = all.filterNot(::isRootDomainOnly)
+        val candidates = if (nonRoot.isNotEmpty()) nonRoot else all
+        return candidates.sortedByDescending(::urlPriorityScore)
     }
 
     fun extractFirstUrl(rawText: String): String? = extractUrls(rawText).firstOrNull()
+
+    fun extractBestUrl(vararg chunks: String?): String? {
+        val combined = chunks.filterNot { it.isNullOrBlank() }.joinToString("\n")
+        return extractUrls(combined).firstOrNull()
+    }
+
+    fun isRootDomainOnly(url: String): Boolean {
+        val trimmed = url.trim()
+        val afterScheme = trimmed.substringAfter("://", "")
+        if (afterScheme.isEmpty()) return true
+        val slashIdx = afterScheme.indexOf('/')
+        if (slashIdx == -1) return true
+        val pathAndQuery = afterScheme.substring(slashIdx + 1)
+        return pathAndQuery.isEmpty() || pathAndQuery == "#"
+    }
+
+    private fun urlPriorityScore(url: String): Int = when {
+        isRootDomainOnly(url) -> 0
+        MEDIA_PATH_HINT_REGEX.containsMatchIn(url) -> 100
+        else -> 50
+    }
 }
 
 /**
@@ -629,14 +667,18 @@ class VaultDownloadManager(
                     ?: "下载失败"
 
                 val hint = when {
+                    UrlExtractor.isRootDomainOnly(task.url) ->
+                        "\n建议：当前链接仅包含根域名，请复制具体推文或视频的完整链接（如 x.com/用户名/status/...）"
                     rawErr.contains("cookie", true) ||
                         rawErr.contains("login", true) ||
                         rawErr.contains("sign in", true) ||
                         rawErr.contains("nsfw", true) ||
                         rawErr.contains("age", true) ||
                         rawErr.contains("403", true) ||
+                        rawErr.contains("authenticate", true) ||
+                        rawErr.contains("No video could be found", true) ||
                         rawErr.contains("fresh cookies", true) ->
-                        "\n建议：点击右上角「登录 Cookie」登录对应网站后重试"
+                        "\n建议：点击右上角「登录 Cookie」登录对应网站（或导入 cookies.txt）后重试"
                     rawErr.contains("Unable to extract", true) ||
                         rawErr.contains("Unsupported URL", true) ->
                         "\n建议：点击右上角「更新内核」升级 yt-dlp 后重试"
