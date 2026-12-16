@@ -36,9 +36,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -53,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vaultgallery.app.cloud.RecoveryPackVerifyResult
@@ -80,9 +83,14 @@ fun BackupRecoveryScreen(
     val lastReport by viewModel.lastBackupReport.collectAsState()
     val isVerifying by viewModel.isVerifyingBackup.collectAsState()
     val activityLog by viewModel.backupActivityLog.collectAsState()
+    val webDavState by viewModel.webDavSyncState.collectAsState()
     val vaultMode by viewModel.vaultMode.collectAsState()
 
     var showFreeSpaceDialog by remember { mutableStateOf(false) }
+    var webdavUrlDraft by remember(settings.webdavServerUrl) { mutableStateOf(settings.webdavServerUrl) }
+    var webdavUserDraft by remember(settings.webdavUsername) { mutableStateOf(settings.webdavUsername) }
+    var webdavPassDraft by remember { mutableStateOf("") }
+    var webdavFolderDraft by remember(settings.webdavRemoteFolder) { mutableStateOf(settings.webdavRemoteFolder) }
     var pendingExportBytes by remember { mutableStateOf<ByteArray?>(null) }
     var packVerifyResult by remember { mutableStateOf<RecoveryPackVerifyResult?>(null) }
 
@@ -521,6 +529,169 @@ fun BackupRecoveryScreen(
                                             )
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3.5 WebDAV / NAS Zero-Knowledge Encrypted Backup (Synology / fnOS / Alist / Jianguoyun)
+            if (vaultMode == VaultMode.REAL) {
+                item {
+                    val hasSavedWebDav = settings.webdavServerUrl.isNotBlank()
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(
+                            1.dp,
+                            if (hasSavedWebDav) VaultTheme.colors.synced.copy(alpha = 0.35f)
+                            else MaterialTheme.colorScheme.outlineVariant,
+                        ),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CloudSync,
+                                    contentDescription = null,
+                                    tint = VaultTheme.colors.accent,
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "WebDAV / NAS 零知识加密备份",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        text = "支持群晖 / 飞牛 / Alist / 坚果云 · 密码由 Android Keystore 硬件加密托管",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = webdavUrlDraft,
+                                onValueChange = { webdavUrlDraft = it },
+                                label = { Text("WebDAV 地址（如 https://nas.local:5006/dav）", fontSize = 12.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                OutlinedTextField(
+                                    value = webdavUserDraft,
+                                    onValueChange = { webdavUserDraft = it },
+                                    label = { Text("账号", fontSize = 12.sp) },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                OutlinedTextField(
+                                    value = webdavFolderDraft,
+                                    onValueChange = { webdavFolderDraft = it },
+                                    label = { Text("远端目录", fontSize = 12.sp) },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            OutlinedTextField(
+                                value = webdavPassDraft,
+                                onValueChange = { webdavPassDraft = it },
+                                label = {
+                                    Text(
+                                        if (settings.webdavEncryptedPassword.isNotBlank()) "密码（已加密保存，留空保持不变）"
+                                        else "密码 / 应用专用密码",
+                                        fontSize = 12.sp,
+                                    )
+                                },
+                                visualTransformation = PasswordVisualTransformation(),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+
+                            if (webDavState.isSyncing) {
+                                LinearProgressIndicator(
+                                    progress = { webDavState.progress.coerceIn(0f, 1f) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(3.dp)),
+                                )
+                                Text(
+                                    text = webDavState.statusText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = VaultTheme.colors.accent,
+                                )
+                            } else if (!webDavState.lastSummary.isNullOrBlank()) {
+                                Text(
+                                    text = webDavState.lastSummary!!,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = VaultTheme.colors.synced,
+                                )
+                            } else if (!webDavState.lastError.isNullOrBlank()) {
+                                Text(
+                                    text = webDavState.lastError!!,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = VaultTheme.colors.danger,
+                                )
+                            }
+
+                            if (settings.webdavLastSyncAt > 0L) {
+                                Text(
+                                    text = "上次 WebDAV 备份：${formatTime(settings.webdavLastSyncAt)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.saveAndTestWebDav(
+                                            serverUrl = webdavUrlDraft,
+                                            username = webdavUserDraft,
+                                            plainPassword = webdavPassDraft,
+                                            remoteFolder = webdavFolderDraft,
+                                        )
+                                        webdavPassDraft = ""
+                                    },
+                                    enabled = !webDavState.isSyncing && webdavUrlDraft.isNotBlank(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("保存并测试", fontSize = 12.sp)
+                                }
+                                Button(
+                                    onClick = { viewModel.syncWebDavNow() },
+                                    enabled = !webDavState.isSyncing && hasSavedWebDav,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1.1f),
+                                ) {
+                                    Text("立即加密备份", fontSize = 12.sp)
+                                }
+                            }
+                            if (hasSavedWebDav) {
+                                TextButton(
+                                    onClick = {
+                                        viewModel.clearWebDavConfig()
+                                        webdavUrlDraft = ""
+                                        webdavUserDraft = ""
+                                        webdavPassDraft = ""
+                                    },
+                                ) {
+                                    Text("清除 WebDAV 配置", fontSize = 12.sp, color = VaultTheme.colors.danger)
                                 }
                             }
                         }

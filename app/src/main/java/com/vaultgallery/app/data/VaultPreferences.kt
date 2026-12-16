@@ -128,6 +128,12 @@ data class VaultSettingsState(
     val downloadUseArchive: Boolean = false,
     val downloadSubtitlesEnabled: Boolean = false,
     val downloadCustomArgs: String = "",
+    // WebDAV / NAS zero-knowledge encrypted backup (password stored encrypted via Android Keystore)
+    val webdavServerUrl: String = "",
+    val webdavUsername: String = "",
+    val webdavEncryptedPassword: String = "",
+    val webdavRemoteFolder: String = "VaultGallery",
+    val webdavLastSyncAt: Long = 0L,
     // Appearance, UX v2.2/v3.0 & Panic Lock sensors
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val oledPureBlack: Boolean = false,
@@ -199,6 +205,11 @@ class VaultPreferences(private val context: Context) {
         val DOWNLOAD_USE_ARCHIVE = booleanPreferencesKey("download_use_archive")
         val DOWNLOAD_SUBTITLES_ENABLED = booleanPreferencesKey("download_subtitles_enabled")
         val DOWNLOAD_CUSTOM_ARGS = stringPreferencesKey("download_custom_args")
+        val WEBDAV_SERVER_URL = stringPreferencesKey("webdav_server_url")
+        val WEBDAV_USERNAME = stringPreferencesKey("webdav_username")
+        val WEBDAV_ENCRYPTED_PASSWORD = stringPreferencesKey("webdav_encrypted_password")
+        val WEBDAV_REMOTE_FOLDER = stringPreferencesKey("webdav_remote_folder")
+        val WEBDAV_LAST_SYNC_AT = longPreferencesKey("webdav_last_sync_at")
         val LOCAL_PLAYBACK_PROGRESS = stringPreferencesKey("local_playback_progress_json")
         val THEME_MODE = stringPreferencesKey("app_theme_mode")
         val OLED_PURE_BLACK = booleanPreferencesKey("oled_pure_black")
@@ -285,6 +296,11 @@ class VaultPreferences(private val context: Context) {
             downloadUseArchive = prefs[Keys.DOWNLOAD_USE_ARCHIVE] ?: false,
             downloadSubtitlesEnabled = prefs[Keys.DOWNLOAD_SUBTITLES_ENABLED] ?: false,
             downloadCustomArgs = prefs[Keys.DOWNLOAD_CUSTOM_ARGS] ?: "",
+            webdavServerUrl = prefs[Keys.WEBDAV_SERVER_URL] ?: "",
+            webdavUsername = prefs[Keys.WEBDAV_USERNAME] ?: "",
+            webdavEncryptedPassword = prefs[Keys.WEBDAV_ENCRYPTED_PASSWORD] ?: "",
+            webdavRemoteFolder = prefs[Keys.WEBDAV_REMOTE_FOLDER] ?: "VaultGallery",
+            webdavLastSyncAt = prefs[Keys.WEBDAV_LAST_SYNC_AT] ?: 0L,
             themeMode = theme,
             oledPureBlack = prefs[Keys.OLED_PURE_BLACK] ?: false,
             layoutMode = layout,
@@ -549,6 +565,34 @@ class VaultPreferences(private val context: Context) {
 
     suspend fun setDownloadCustomArgs(args: String) {
         context.vaultDataStore.edit { it[Keys.DOWNLOAD_CUSTOM_ARGS] = args.trim() }
+    }
+
+    suspend fun saveWebDavConfig(
+        serverUrl: String,
+        username: String,
+        encryptedPassword: String,
+        remoteFolder: String,
+    ) {
+        context.vaultDataStore.edit { prefs ->
+            prefs[Keys.WEBDAV_SERVER_URL] = serverUrl.trim()
+            prefs[Keys.WEBDAV_USERNAME] = username.trim()
+            prefs[Keys.WEBDAV_ENCRYPTED_PASSWORD] = encryptedPassword
+            prefs[Keys.WEBDAV_REMOTE_FOLDER] = remoteFolder.trim().ifBlank { "VaultGallery" }
+        }
+    }
+
+    suspend fun setWebDavLastSyncAt(epochMs: Long) {
+        context.vaultDataStore.edit { it[Keys.WEBDAV_LAST_SYNC_AT] = epochMs }
+    }
+
+    suspend fun clearWebDavConfig() {
+        context.vaultDataStore.edit { prefs ->
+            prefs.remove(Keys.WEBDAV_SERVER_URL)
+            prefs.remove(Keys.WEBDAV_USERNAME)
+            prefs.remove(Keys.WEBDAV_ENCRYPTED_PASSWORD)
+            prefs.remove(Keys.WEBDAV_REMOTE_FOLDER)
+            prefs.remove(Keys.WEBDAV_LAST_SYNC_AT)
+        }
     }
 
     suspend fun saveLocalPlaybackProgress(path: String, positionMs: Long, durationMs: Long) {

@@ -6,6 +6,8 @@ import com.vaultgallery.app.ai.LocalVisualAiEngine
 import com.vaultgallery.app.cloud.GoogleDriveAuthManager
 import com.vaultgallery.app.cloud.GoogleDriveClient
 import com.vaultgallery.app.cloud.VaultSyncManager
+import com.vaultgallery.app.cloud.WebDavClient
+import com.vaultgallery.app.cloud.WebDavSyncManager
 import com.vaultgallery.app.crypto.VaultKeyManager
 import com.vaultgallery.app.crypto.VaultSession
 import com.vaultgallery.app.data.SealHiddenRepository
@@ -15,6 +17,7 @@ import com.vaultgallery.app.data.VaultPreferences
 import com.vaultgallery.app.download.VaultDownloadManager
 import com.vaultgallery.app.media.EncryptedChunkCache
 import com.vaultgallery.app.media.createVaultImageLoader
+import com.vaultgallery.app.transfer.LanTransferServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -87,8 +90,32 @@ class AppContainer(context: Context) {
     }
     val localAiEngine: LocalVisualAiEngine by localAiEngineLazy
 
+    val webDavClient: WebDavClient by lazy { WebDavClient() }
+    val webDavSyncManager: WebDavSyncManager by lazy {
+        WebDavSyncManager(
+            client = webDavClient,
+            preferences = preferences,
+            keyManager = keyManager,
+            dao = database.vaultMediaDao(),
+            repository = repository,
+        )
+    }
+
+    private val lanTransferServerLazy = lazy {
+        LanTransferServer(
+            context = appContext,
+            session = session,
+            repository = repository,
+            onEncryptedImportComplete = { syncManager.enqueueAutoBackupIfEnabled() },
+        )
+    }
+    val lanTransferServer: LanTransferServer by lanTransferServerLazy
+
     fun lockVaultAndClearMemory() {
         session.lock()
+        if (lanTransferServerLazy.isInitialized()) {
+            lanTransferServer.stop()
+        }
         if (imageLoaderLazy.isInitialized()) {
             imageLoader.memoryCache?.clear()
         }

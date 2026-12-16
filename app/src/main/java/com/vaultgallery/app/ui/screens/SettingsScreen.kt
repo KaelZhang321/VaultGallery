@@ -170,6 +170,7 @@ fun SettingsScreen(
     onOpenTrash: () -> Unit = {},
     onOpenDuplicates: () -> Unit = {},
     onOpenLocalAi: () -> Unit = {},
+    onOpenLanTransfer: () -> Unit = {},
     onBack: (() -> Unit)? = null,
     onLockClick: () -> Unit,
 ) {
@@ -277,6 +278,14 @@ fun SettingsScreen(
                             subtitle = "5 帧感知哈希（dHash）识别同片不同画质与裁剪副本",
                             accent = colors.warning,
                             onClick = onOpenDuplicates,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        SettingsCenterRow(
+                            icon = Icons.Default.Wifi,
+                            title = "局域网 Wi-Fi 无线互传",
+                            subtitle = "电脑浏览器输入一次性 6 位 PIN 拖拽上传并即时加密入库",
+                            accent = colors.synced,
+                            onClick = onOpenLanTransfer,
                         )
                     }
                     Spacer(modifier = Modifier.height(8.dp))

@@ -103,6 +103,7 @@ import com.vaultgallery.app.ui.screens.DownloadScreen
 import com.vaultgallery.app.ui.screens.DuplicateCleanerScreen
 import com.vaultgallery.app.ui.screens.FavoritesScreen
 import com.vaultgallery.app.ui.screens.GlobalSearchScreen
+import com.vaultgallery.app.ui.screens.LanTransferScreen
 import com.vaultgallery.app.ui.screens.LivePreviewSheet
 import com.vaultgallery.app.ui.screens.LocalAiCenterScreen
 import com.vaultgallery.app.ui.screens.LockScreen
@@ -481,6 +482,12 @@ class MainActivity : FragmentActivity() {
 
                         fun openLocalAiPage() {
                             navController.navigate("local_ai") {
+                                launchSingleTop = true
+                            }
+                        }
+
+                        fun openLanTransferPage() {
+                            navController.navigate("lan_transfer") {
                                 launchSingleTop = true
                             }
                         }
@@ -1028,6 +1035,7 @@ class MainActivity : FragmentActivity() {
                                             onOpenTrash = { openTrashPage() },
                                             onOpenDuplicates = { openDuplicatesPage() },
                                             onOpenLocalAi = { openLocalAiPage() },
+                                            onOpenLanTransfer = { openLanTransferPage() },
                                             onBack = { navController.popBackStack() },
                                             onLockClick = { viewModel.lockVault() },
                                         )
@@ -1144,6 +1152,13 @@ class MainActivity : FragmentActivity() {
                                                     navigateToTopTab("feed")
                                                 }
                                             },
+                                        )
+                                    }
+
+                                    composable("lan_transfer") {
+                                        LanTransferScreen(
+                                            viewModel = viewModel,
+                                            onBack = { navController.popBackStack() },
                                         )
                                     }
                                 }

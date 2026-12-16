@@ -18,6 +18,8 @@ import com.vaultgallery.app.cloud.DriveAuthResult
 import com.vaultgallery.app.cloud.RecoveryPackVerifyResult
 import com.vaultgallery.app.cloud.SyncProgressState
 import com.vaultgallery.app.cloud.VaultSyncManager
+import com.vaultgallery.app.cloud.WebDavConfig
+import com.vaultgallery.app.cloud.WebDavSyncState
 import com.vaultgallery.app.crypto.VaultMode
 import com.vaultgallery.app.data.AiTagStatus
 import com.vaultgallery.app.data.BatchTagMode
@@ -48,6 +50,7 @@ import com.vaultgallery.app.download.WebViewCookieExtractor
 import com.vaultgallery.app.media.VaultFfmpegTool
 import com.vaultgallery.app.media.VideoCompressPreset
 import com.vaultgallery.app.media.VideoFrameCapturer
+import com.vaultgallery.app.transfer.LanTransferState
 import com.vaultgallery.app.ui.screens.formatFileSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -239,6 +242,8 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
     // Offline Local AI state (strictly isolated in Decoy mode)
     val aiIndexProgress: StateFlow<AiIndexProgressState> = container.localAiEngine.indexProgress
     val aiModelPackState: StateFlow<AiModelPackState> = container.localAiEngine.modelPackState
+    val webDavSyncState: StateFlow<WebDavSyncState> = container.webDavSyncManager.state
+    val lanTransferState: StateFlow<LanTransferState> = container.lanTransferServer.state
 
     val aiIndexedCount: StateFlow<Int> = container.database.mediaAiEmbeddingDao()
         .observeIndexedMediaCount()
@@ -2543,6 +2548,65 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
             val hits = container.localAiEngine.searchSemanticFrames(query, allUnifiedLibraryItems.value)
             onResult(hits)
         }
+    }
+
+    // --- WebDAV / NAS Zero-Knowledge Encrypted Backup ---
+
+    fun saveAndTestWebDav(
+        serverUrl: String,
+        username: String,
+        plainPassword: String,
+        remoteFolder: String,
+    ) {
+        if (vaultMode.value == VaultMode.DECOY) return
+        viewModelScope.launch {
+            container.webDavSyncManager.saveConfig(serverUrl, username, plainPassword, remoteFolder)
+            val res = container.webDavSyncManager.testConnection()
+            res.onSuccess { msg ->
+                _events.emit(VaultUiEvent.ShowMessage(msg))
+            }.onFailure { err ->
+                _events.emit(VaultUiEvent.ShowMessage("WebDAV 测试失败：${err.localizedMessage ?: "请检查地址与账号"}"))
+            }
+        }
+    }
+
+    fun syncWebDavNow() {
+        if (vaultMode.value == VaultMode.DECOY) return
+        viewModelScope.launch {
+            val res = container.webDavSyncManager.syncIncrementalBackup()
+            res.onSuccess { msg ->
+                _events.emit(VaultUiEvent.ShowMessage(msg))
+            }.onFailure { err ->
+                _events.emit(VaultUiEvent.ShowMessage("WebDAV 备份失败：${err.localizedMessage ?: "网络异常"}"))
+            }
+        }
+    }
+
+    fun clearWebDavConfig() {
+        viewModelScope.launch {
+            container.webDavSyncManager.clearConfig()
+            _events.emit(VaultUiEvent.ShowMessage("已清除 WebDAV / NAS 配置与加密凭证"))
+        }
+    }
+
+    // --- LAN Wi-Fi Wireless Transfer Server (One-Time 6-Digit PIN) ---
+
+    fun startLanTransferServer() {
+        if (vaultMode.value == VaultMode.DECOY) return
+        val res = container.lanTransferServer.start()
+        res.onFailure { err ->
+            viewModelScope.launch {
+                _events.emit(VaultUiEvent.ShowMessage(err.localizedMessage ?: "启动局域网互传失败"))
+            }
+        }
+    }
+
+    fun stopLanTransferServer() {
+        container.lanTransferServer.stop()
+    }
+
+    fun setLanAllowBrowseDownload(allow: Boolean) {
+        container.lanTransferServer.setAllowBrowseDownload(allow)
     }
 
     class Factory(private val container: AppContainer) : ViewModelProvider.Factory {

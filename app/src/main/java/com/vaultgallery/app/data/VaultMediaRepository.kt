@@ -139,6 +139,10 @@ class VaultMediaRepository(
 
     suspend fun getById(id: String): VaultMediaEntity? = dao.getById(id)
 
+    suspend fun getAllActiveForLan(): List<VaultMediaEntity> = withContext(Dispatchers.IO) {
+        if (keyManager.session.isDecoyMode) emptyList() else realDb.vaultMediaDao().getAllActive()
+    }
+
     fun getEncryptedMediaFile(id: String): File = File(keyManager.getMediaDir(), "$id.vlt")
 
     fun getEncryptedThumbFile(id: String): File = File(keyManager.getThumbsDir(), "$id.thm")
