@@ -229,6 +229,9 @@ interface MediaAiTagDao {
     @Query("UPDATE media_ai_tags SET status = :status WHERE mediaKey = :mediaKey AND tag = :tag")
     suspend fun updateStatus(mediaKey: String, tag: String, status: Int)
 
+    @Query("UPDATE media_ai_tags SET status = :status WHERE mediaKey = :mediaKey AND tag IN (:tags)")
+    suspend fun updateStatusForMedia(mediaKey: String, tags: List<String>, status: Int)
+
     @Query("DELETE FROM media_ai_tags WHERE mediaKey = :mediaKey")
     suspend fun deleteByMediaKey(mediaKey: String)
 

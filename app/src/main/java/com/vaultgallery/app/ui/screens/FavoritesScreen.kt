@@ -1,7 +1,9 @@
 package com.vaultgallery.app.ui.screens
 
+import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.graphics.drawable.BitmapDrawable
+import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -68,12 +70,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.ImageLoader
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.vaultgallery.app.media.LocalVideoThumbnail
 import com.vaultgallery.app.media.VaultEncryptedImage
 import com.vaultgallery.app.ui.UnifiedVideoItem
@@ -322,13 +326,14 @@ private fun FavoritesHeroBanner(
     onRandomPlay: () -> Unit,
 ) {
     val colors = VaultTheme.colors
+    val context = LocalContext.current
     var ambientGlowColor by remember(leadVideo.key) { mutableStateOf(RoseDanger) }
     val animatedGlow by animateColorAsState(targetValue = ambientGlowColor, label = "heroAmbientGlow")
 
-    val coverModel: Any? = remember(leadVideo.key, leadVideo.vaultEntity?.thumbVersion) {
+    val coverRequest: ImageRequest? = remember(leadVideo.key, leadVideo.vaultEntity?.thumbVersion) {
         val vault = leadVideo.vaultEntity
         val seal = leadVideo.sealFile
-        when {
+        val data: Any? = when {
             vault != null -> {
                 val tf = thumbFileFor(vault.id)
                 if (tf.exists()) {
@@ -342,6 +347,12 @@ private fun FavoritesHeroBanner(
             seal != null -> LocalVideoThumbnail(file = seal.file, lastModified = seal.lastModified)
             else -> null
         }
+        data?.let {
+            ImageRequest.Builder(context)
+                .data(it)
+                .allowHardware(false)
+                .build()
+        }
     }
 
     Surface(
@@ -354,9 +365,9 @@ private fun FavoritesHeroBanner(
             .height(140.dp),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            if (coverModel != null) {
+            if (coverRequest != null) {
                 AsyncImage(
-                    model = coverModel,
+                    model = coverRequest,
                     imageLoader = imageLoader,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
@@ -527,33 +538,48 @@ private fun FavoritePosterTile(
  * Extracts a soft, cinema-grade muted ambient accent color directly from an in-memory Bitmap
  * (saturation clamped <= 35%, value clamped <= 55%) with zero disk writes.
  */
-private fun extractMutedAmbientColor(bitmap: android.graphics.Bitmap): Color {
-    val w = bitmap.width
-    val h = bitmap.height
-    if (w <= 4 || h <= 4) return RoseDanger
-    var rSum = 0L
-    var gSum = 0L
-    var bSum = 0L
-    var count = 0
-    val stepX = (w / 12).coerceAtLeast(1)
-    val stepY = (h / 12).coerceAtLeast(1)
-    var y = 0
-    while (y < h) {
-        var x = 0
-        while (x < w) {
-            val px = bitmap.getPixel(x, y)
-            rSum += (px shr 16) and 0xFF
-            gSum += (px shr 8) and 0xFF
-            bSum += px and 0xFF
-            count++
-            x += stepX
-        }
-        y += stepY
+private fun extractMutedAmbientColor(bitmap: Bitmap): Color {
+    if (bitmap.isRecycled) return RoseDanger
+    val needsCopy = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && bitmap.config == Bitmap.Config.HARDWARE
+    val safeBitmap = if (needsCopy) {
+        runCatching { bitmap.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull() ?: return RoseDanger
+    } else {
+        bitmap
     }
-    if (count == 0) return RoseDanger
-    val hsv = FloatArray(3)
-    AndroidColor.RGBToHSV((rSum / count).toInt(), (gSum / count).toInt(), (bSum / count).toInt(), hsv)
-    hsv[1] = hsv[1].coerceIn(0.18f, 0.35f)
-    hsv[2] = hsv[2].coerceIn(0.28f, 0.52f)
-    return Color(AndroidColor.HSVToColor(hsv))
+    return try {
+        val w = safeBitmap.width
+        val h = safeBitmap.height
+        if (w <= 4 || h <= 4) return RoseDanger
+        var rSum = 0L
+        var gSum = 0L
+        var bSum = 0L
+        var count = 0
+        val stepX = (w / 12).coerceAtLeast(1)
+        val stepY = (h / 12).coerceAtLeast(1)
+        var y = 0
+        while (y < h) {
+            var x = 0
+            while (x < w) {
+                val px = safeBitmap.getPixel(x, y)
+                rSum += (px shr 16) and 0xFF
+                gSum += (px shr 8) and 0xFF
+                bSum += px and 0xFF
+                count++
+                x += stepX
+            }
+            y += stepY
+        }
+        if (count == 0) return RoseDanger
+        val hsv = FloatArray(3)
+        AndroidColor.RGBToHSV((rSum / count).toInt(), (gSum / count).toInt(), (bSum / count).toInt(), hsv)
+        hsv[1] = hsv[1].coerceIn(0.18f, 0.35f)
+        hsv[2] = hsv[2].coerceIn(0.28f, 0.52f)
+        Color(AndroidColor.HSVToColor(hsv))
+    } catch (_: Throwable) {
+        RoseDanger
+    } finally {
+        if (safeBitmap !== bitmap && !safeBitmap.isRecycled) {
+            safeBitmap.recycle()
+        }
+    }
 }

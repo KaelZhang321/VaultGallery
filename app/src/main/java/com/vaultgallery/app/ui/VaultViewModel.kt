@@ -2188,9 +2188,49 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun acceptAiTagsBatch(tagEntities: List<MediaAiTagEntity>) {
+        if (tagEntities.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val dao = container.database.mediaAiTagDao()
+            val grouped = tagEntities.groupBy { it.mediaKey }
+            grouped.forEach { (mediaKey, list) ->
+                val tagNames = list.map { it.tag }.distinct()
+                tagNames.chunked(500).forEach { chunk ->
+                    dao.updateStatusForMedia(mediaKey, chunk, AiTagStatus.ACCEPTED)
+                }
+                if (mediaKey.startsWith("vault:")) {
+                    val mediaId = mediaKey.removePrefix("vault:")
+                    val entity = container.repository.getById(mediaId)
+                    if (entity != null) {
+                        val existing = entity.tags.split(",", "，", " ")
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                            .toMutableSet()
+                        existing.addAll(tagNames)
+                        container.repository.updateTags(mediaId, existing.joinToString(", "))
+                    }
+                }
+            }
+            _events.emit(VaultUiEvent.ShowMessage("已批量采纳 ${tagEntities.size} 条 AI 建议标签"))
+        }
+    }
+
     fun dismissAiTag(tagEntity: MediaAiTagEntity) {
         viewModelScope.launch {
             container.database.mediaAiTagDao().updateStatus(tagEntity.mediaKey, tagEntity.tag, AiTagStatus.DISMISSED)
+        }
+    }
+
+    fun dismissAiTagsBatch(tagEntities: List<MediaAiTagEntity>) {
+        if (tagEntities.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val dao = container.database.mediaAiTagDao()
+            tagEntities.groupBy { it.mediaKey }.forEach { (mediaKey, list) ->
+                list.map { it.tag }.distinct().chunked(500).forEach { chunk ->
+                    dao.updateStatusForMedia(mediaKey, chunk, AiTagStatus.DISMISSED)
+                }
+            }
+            _events.emit(VaultUiEvent.ShowMessage("已批量忽略 ${tagEntities.size} 条建议标签"))
         }
     }
 

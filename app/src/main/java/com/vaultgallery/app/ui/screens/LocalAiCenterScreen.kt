@@ -24,13 +24,16 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -43,6 +46,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import com.vaultgallery.app.ai.AiModelPackStatus
@@ -86,6 +90,13 @@ fun LocalAiCenterScreen(
     var showClearConfirm by remember { mutableStateOf(false) }
     var showUninstallModelConfirm by remember { mutableStateOf(false) }
     var customTagDraft by remember { mutableStateOf("") }
+    var multiSelectTagsMode by remember { mutableStateOf(false) }
+    var selectedTagKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    val displayedSuggestedTags = remember(suggestedTags) { suggestedTags.take(40) }
+    val selectedTagEntities = remember(suggestedTags, selectedTagKeys) {
+        suggestedTags.filter { "${it.mediaKey}:${it.tag}" in selectedTagKeys }
+    }
 
     val itemByKey = remember(allItems) { allItems.associateBy { it.key } }
     val totalCount = allItems.size
@@ -514,14 +525,120 @@ fun LocalAiCenterScreen(
                 }
             }
 
-            // 3. Suggested Smart Tags Queue (User retains full control: Accept or Dismiss)
+            // 3. Suggested Smart Tags Queue (User retains full control: Single or Batch Accept/Dismiss)
             item {
-                Text(
-                    text = "待确认的 AI 建议标签（${suggestedTags.size}）",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "待确认的 AI 建议标签（${suggestedTags.size}）",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        if (suggestedTags.isNotEmpty() && multiSelectTagsMode) {
+                            TextButton(
+                                onClick = {
+                                    multiSelectTagsMode = false
+                                    selectedTagKeys = emptySet()
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text("完成", fontSize = 12.sp)
+                            }
+                        }
+                    }
+
+                    if (suggestedTags.isNotEmpty()) {
+                        if (!multiSelectTagsMode) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Button(
+                                    onClick = { viewModel.acceptAiTagsBatch(suggestedTags) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                    modifier = Modifier.weight(1.2f),
+                                ) {
+                                    Icon(Icons.Rounded.DoneAll, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("全部同意（${suggestedTags.size}）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        multiSelectTagsMode = true
+                                        selectedTagKeys = emptySet()
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier.weight(0.8f),
+                                ) {
+                                    Icon(Icons.Rounded.Checklist, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("批量勾选", fontSize = 12.sp)
+                                }
+                            }
+                        } else {
+                            val allDisplayedSelected = displayedSuggestedTags.isNotEmpty() &&
+                                displayedSuggestedTags.all { "${it.mediaKey}:${it.tag}" in selectedTagKeys }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        selectedTagKeys = if (allDisplayedSelected) {
+                                            emptySet()
+                                        } else {
+                                            displayedSuggestedTags.map { "${it.mediaKey}:${it.tag}" }.toSet()
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                ) {
+                                    Text(if (allDisplayedSelected) "取消全选" else "全选当前", fontSize = 12.sp)
+                                }
+                                Button(
+                                    onClick = {
+                                        viewModel.acceptAiTagsBatch(selectedTagEntities)
+                                        selectedTagKeys = emptySet()
+                                        multiSelectTagsMode = false
+                                    },
+                                    enabled = selectedTagEntities.isNotEmpty(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(Icons.Rounded.DoneAll, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("同意已选（${selectedTagEntities.size}）", fontSize = 12.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.dismissAiTagsBatch(selectedTagEntities)
+                                        selectedTagKeys = emptySet()
+                                        multiSelectTagsMode = false
+                                    },
+                                    enabled = selectedTagEntities.isNotEmpty(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                ) {
+                                    Text("忽略", fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             if (suggestedTags.isEmpty()) {
@@ -544,19 +661,42 @@ fun LocalAiCenterScreen(
                     }
                 }
             } else {
-                items(suggestedTags.take(40), key = { "${it.mediaKey}:${it.tag}" }) { tagEntity ->
+                items(displayedSuggestedTags, key = { "${it.mediaKey}:${it.tag}" }) { tagEntity ->
+                    val tagKey = "${tagEntity.mediaKey}:${tagEntity.tag}"
+                    val isSelected = tagKey in selectedTagKeys
                     val mediaTitle = itemByKey[tagEntity.mediaKey]?.title ?: tagEntity.mediaKey
                     Surface(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (multiSelectTagsMode) {
+                                    Modifier.clickable {
+                                        selectedTagKeys = if (isSelected) selectedTagKeys - tagKey else selectedTagKeys + tagKey
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            ),
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        border = BorderStroke(
+                            1.dp,
+                            if (multiSelectTagsMode && isSelected) colors.accent else MaterialTheme.colorScheme.outlineVariant,
+                        ),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
+                            if (multiSelectTagsMode) {
+                                Checkbox(
+                                    checked = isSelected,
+                                    onCheckedChange = { checked ->
+                                        selectedTagKeys = if (checked) selectedTagKeys + tagKey else selectedTagKeys - tagKey
+                                    },
+                                )
+                            }
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(
                                     text = mediaTitle,
@@ -571,13 +711,25 @@ fun LocalAiCenterScreen(
                                     color = colors.accent,
                                 )
                             }
-                            IconButton(onClick = { viewModel.acceptAiTag(tagEntity) }) {
-                                Icon(Icons.Rounded.Check, contentDescription = "采纳标签", tint = colors.success)
-                            }
-                            IconButton(onClick = { viewModel.dismissAiTag(tagEntity) }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "忽略标签", tint = colors.textSecondary)
+                            if (!multiSelectTagsMode) {
+                                IconButton(onClick = { viewModel.acceptAiTag(tagEntity) }) {
+                                    Icon(Icons.Rounded.Check, contentDescription = "采纳标签", tint = colors.success)
+                                }
+                                IconButton(onClick = { viewModel.dismissAiTag(tagEntity) }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "忽略标签", tint = colors.textSecondary)
+                                }
                             }
                         }
+                    }
+                }
+                if (suggestedTags.size > displayedSuggestedTags.size) {
+                    item {
+                        Text(
+                            text = "还有 ${suggestedTags.size - displayedSuggestedTags.size} 条待确认建议，点击上方「全部同意」可一次性采纳全部 ${suggestedTags.size} 条。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textSecondary,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
                     }
                 }
             }
