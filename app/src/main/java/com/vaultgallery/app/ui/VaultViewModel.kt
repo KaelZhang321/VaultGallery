@@ -1227,6 +1227,14 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
         viewModelScope.launch { container.preferences.setDownloadAutoEncrypt(enabled) }
     }
 
+    fun setDownloadUseAria2c(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setDownloadUseAria2c(enabled) }
+    }
+
+    fun setQuickDownloadAutoStart(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setQuickDownloadAutoStart(enabled) }
+    }
+
     fun setDownloadCookiesEnabled(enabled: Boolean) {
         viewModelScope.launch { container.preferences.setDownloadCookiesEnabled(enabled) }
     }

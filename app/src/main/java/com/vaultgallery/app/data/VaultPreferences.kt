@@ -112,6 +112,8 @@ data class VaultSettingsState(
     // Built-in Seal/yt-dlp Downloader preferences
     val downloadQuality: String = "BEST",
     val downloadAutoEncrypt: Boolean = true,
+    val downloadUseAria2c: Boolean = true,
+    val quickDownloadAutoStart: Boolean = true,
     val downloadCookiesEnabled: Boolean = true,
     val downloadCookiesText: String = "",
     val downloadUserAgent: String = "",
@@ -169,6 +171,8 @@ class VaultPreferences(private val context: Context) {
         val FEED_FILL_SCREEN = booleanPreferencesKey("feed_fill_screen")
         val DOWNLOAD_QUALITY = stringPreferencesKey("download_quality")
         val DOWNLOAD_AUTO_ENCRYPT = booleanPreferencesKey("download_auto_encrypt_v2")
+        val DOWNLOAD_USE_ARIA2C = booleanPreferencesKey("download_use_aria2c")
+        val QUICK_DOWNLOAD_AUTO_START = booleanPreferencesKey("quick_download_auto_start")
         val PENDING_AUTO_ENCRYPT_PATHS = stringSetPreferencesKey("pending_auto_encrypt_paths")
         val DOWNLOAD_COOKIES_ENABLED = booleanPreferencesKey("download_cookies_enabled")
         val DOWNLOAD_COOKIES_TEXT = stringPreferencesKey("download_cookies_text")
@@ -240,6 +244,8 @@ class VaultPreferences(private val context: Context) {
             feedFillScreen = prefs[Keys.FEED_FILL_SCREEN] ?: false,
             downloadQuality = prefs[Keys.DOWNLOAD_QUALITY] ?: "BEST",
             downloadAutoEncrypt = prefs[Keys.DOWNLOAD_AUTO_ENCRYPT] ?: true,
+            downloadUseAria2c = prefs[Keys.DOWNLOAD_USE_ARIA2C] ?: true,
+            quickDownloadAutoStart = prefs[Keys.QUICK_DOWNLOAD_AUTO_START] ?: true,
             downloadCookiesEnabled = prefs[Keys.DOWNLOAD_COOKIES_ENABLED] ?: true,
             downloadCookiesText = prefs[Keys.DOWNLOAD_COOKIES_TEXT] ?: "",
             downloadUserAgent = prefs[Keys.DOWNLOAD_USER_AGENT] ?: "",
@@ -406,6 +412,14 @@ class VaultPreferences(private val context: Context) {
 
     suspend fun setDownloadAutoEncrypt(enabled: Boolean) {
         context.vaultDataStore.edit { it[Keys.DOWNLOAD_AUTO_ENCRYPT] = enabled }
+    }
+
+    suspend fun setDownloadUseAria2c(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.DOWNLOAD_USE_ARIA2C] = enabled }
+    }
+
+    suspend fun setQuickDownloadAutoStart(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.QUICK_DOWNLOAD_AUTO_START] = enabled }
     }
 
     suspend fun addPendingAutoEncryptPath(path: String) {

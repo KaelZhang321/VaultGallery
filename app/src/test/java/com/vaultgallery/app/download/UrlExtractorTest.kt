@@ -66,4 +66,12 @@ class UrlExtractorTest {
         assertEquals(false, UrlExtractor.isRootDomainOnly("https://x.com/user/status/12345"))
         assertEquals(false, UrlExtractor.isRootDomainOnly("https://v.douyin.com/iRNB8x9k/"))
     }
+
+    @Test
+    fun parsesAria2ProgressSpeedAndEta() {
+        val parsed = VaultDownloadManager.parseAria2Progress("[#1a2b3c 18MiB/40MiB(45%) CN:8 DL:11.2MiB ETA:2s]")
+        assertEquals(0.45f, parsed?.fraction ?: -1f, 0.001f)
+        assertEquals("45% · 11.2MiB/s · 剩余 2s", parsed?.displayLine)
+        assertNull(VaultDownloadManager.parseAria2Progress("[download] Destination: test.mp4"))
+    }
 }

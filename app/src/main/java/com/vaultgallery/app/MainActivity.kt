@@ -599,6 +599,8 @@ class MainActivity : FragmentActivity() {
                                                     }
                                                 }
                                             },
+                                            onToggleAria2c = { viewModel.setDownloadUseAria2c(it) },
+                                            onToggleQuickDownloadAutoStart = { viewModel.setQuickDownloadAutoStart(it) },
                                             onSaveAdvancedConfig = { cookies, proxy, ua, args ->
                                                 viewModel.saveDownloadAdvancedSettings(cookies, proxy, ua, args)
                                             },

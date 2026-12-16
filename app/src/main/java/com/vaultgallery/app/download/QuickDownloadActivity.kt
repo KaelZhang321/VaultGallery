@@ -52,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.vaultgallery.app.VaultGalleryApp
 import com.vaultgallery.app.data.VaultSettingsState
 import com.vaultgallery.app.ui.theme.VaultGalleryTheme
@@ -138,6 +139,31 @@ class QuickDownloadActivity : ComponentActivity() {
         val updated = extractSharedUrl(intent)
         if (updated.isNotBlank()) {
             urlTextState = updated
+            tryInstantEnqueueIfEnabled(updated)
+        }
+    }
+
+    private fun tryInstantEnqueueIfEnabled(url: String) {
+        if (url.isBlank() || UrlExtractor.isRootDomainOnly(url)) return
+        val container = (application as VaultGalleryApp).container
+        lifecycleScope.launch {
+            val settings = container.preferences.snapshot()
+            if (settings.quickDownloadAutoStart) {
+                val quality = DownloadQualityPreset.fromKey(settings.downloadQuality)
+                val count = container.downloadManager.enqueueFromText(
+                    rawText = url,
+                    quality = quality,
+                    autoEncrypt = settings.downloadAutoEncrypt,
+                )
+                if (count > 0) {
+                    Toast.makeText(
+                        this@QuickDownloadActivity,
+                        "⚡ 已极速开始后台下载（自动入库）",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    finish()
+                }
+            }
         }
     }
 
@@ -180,6 +206,32 @@ class QuickDownloadActivity : ComponentActivity() {
         val app = application as VaultGalleryApp
         val container = app.container
 
+        // Instant zero-tap mode (just like Seal): if enabled & URL is a valid media link, start immediately and exit!
+        lifecycleScope.launch {
+            val snapshot = container.preferences.snapshot()
+            if (snapshot.quickDownloadAutoStart && !UrlExtractor.isRootDomainOnly(initialUrl)) {
+                val preset = DownloadQualityPreset.fromKey(snapshot.downloadQuality)
+                val count = container.downloadManager.enqueueFromText(
+                    rawText = initialUrl,
+                    quality = preset,
+                    autoEncrypt = snapshot.downloadAutoEncrypt,
+                )
+                if (count > 0) {
+                    Toast.makeText(
+                        this@QuickDownloadActivity,
+                        "⚡ 已极速开始后台下载" + if (snapshot.downloadAutoEncrypt) "（完成后自动入库）" else "",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    finish()
+                    return@launch
+                }
+            }
+            renderQuickDownloadSheet(container)
+        }
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    private fun renderQuickDownloadSheet(container: com.vaultgallery.app.AppContainer) {
         setContent {
             val settings by container.preferences.settingsFlow.collectAsStateWithLifecycle(
                 initialValue = VaultSettingsState()

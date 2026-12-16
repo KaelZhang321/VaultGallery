@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
@@ -327,7 +328,7 @@ class VaultMediaRepository(
         val destThumbFile = getEncryptedThumbFile(id)
 
         val encryptResult = keyManager.session.withVmk { vmk ->
-            FileInputStream(file).use { input ->
+            BufferedInputStream(FileInputStream(file), 256 * 1024).use { input ->
                 ChunkedAesGcmCrypto.encryptStream(input, destMediaFile, vmk, knownPlaintextLength = file.length())
             }
         }

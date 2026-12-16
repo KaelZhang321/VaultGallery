@@ -1,5 +1,6 @@
 package com.vaultgallery.app.crypto
 
+import java.io.BufferedOutputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -126,8 +127,9 @@ object ChunkedAesGcmCrypto {
 
         try {
             FileOutputStream(tempFile).use { fos ->
+                val bos = BufferedOutputStream(fos, 256 * 1024)
                 // Write placeholder header; we patch plaintextLength at the end
-                fos.write(encodeHeader(VERSION, chunkSize, baseNonce, knownPlaintextLength ?: 0L))
+                bos.write(encodeHeader(VERSION, chunkSize, baseNonce, knownPlaintextLength ?: 0L))
 
                 val buffer = ByteArray(chunkSize)
                 var chunkIndex = 0L
@@ -143,7 +145,7 @@ object ChunkedAesGcmCrypto {
                         chunkIndex = 0L,
                         isFinal = true,
                     )
-                    fos.write(encrypted)
+                    bos.write(encrypted)
                 } else {
                     val nextBuffer = ByteArray(chunkSize)
                     while (currentLen > 0) {
@@ -161,7 +163,7 @@ object ChunkedAesGcmCrypto {
                             chunkIndex = chunkIndex,
                             isFinal = isFinal,
                         )
-                        fos.write(encrypted)
+                        bos.write(encrypted)
 
                         chunkIndex++
                         if (!isFinal) {
@@ -170,6 +172,7 @@ object ChunkedAesGcmCrypto {
                         currentLen = nextLen
                     }
                 }
+                bos.flush()
                 fos.fd.sync()
             }
 

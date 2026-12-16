@@ -128,6 +128,8 @@ fun DownloadScreen(
     onRemoveTask: (String) -> Unit,
     onClearFinished: () -> Unit,
     onPlayDownloadedFile: (String) -> Unit,
+    onToggleAria2c: (Boolean) -> Unit,
+    onToggleQuickDownloadAutoStart: (Boolean) -> Unit,
     onSaveAdvancedConfig: (cookiesText: String, proxyUrl: String, userAgent: String, customArgs: String) -> Unit,
     onClearCookies: () -> Unit,
     onLockClick: () -> Unit,
@@ -609,6 +611,32 @@ fun DownloadScreen(
                         ) {
                             Text("恢复抖音修复内核", fontSize = 11.sp, maxLines = 1)
                         }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("aria2c 8线程极速下载", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            Text("多线程并行拉取直连 MP4，大幅提速", fontSize = 11.sp, color = colors.textSecondary)
+                        }
+                        Switch(
+                            checked = settings.downloadUseAria2c,
+                            onCheckedChange = onToggleAria2c,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("分享即秒下（免确认弹窗）", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            Text("从 X/抖音分享链接时直接后台开始下载并退回原 App", fontSize = 11.sp, color = colors.textSecondary)
+                        }
+                        Switch(
+                            checked = settings.quickDownloadAutoStart,
+                            onCheckedChange = onToggleQuickDownloadAutoStart,
+                        )
                     }
                     OutlinedTextField(
                         value = proxyDraft,

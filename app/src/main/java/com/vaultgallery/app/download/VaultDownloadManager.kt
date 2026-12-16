@@ -12,6 +12,7 @@ import com.vaultgallery.app.data.SealHiddenRepository
 import com.vaultgallery.app.data.VaultMediaRepository
 import com.vaultgallery.app.data.VaultPreferences
 import com.vaultgallery.app.data.VaultSettingsState
+import com.yausername.aria2c.Aria2c
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
@@ -208,12 +209,19 @@ class VaultDownloadManager(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val initMutex = Mutex()
-    private val concurrencySemaphore = Semaphore(permits = 2)
+    private val downloadSemaphore = Semaphore(permits = 3)
+    private val encryptSemaphore = Semaphore(permits = 2)
     private val runningJobs = ConcurrentHashMap<String, Job>()
     private val json = Json { ignoreUnknownKeys = true }
 
     @Volatile
     private var engineInitialized = false
+
+    @Volatile
+    private var aria2cInitialized = false
+
+    @Volatile
+    private var lastWrittenCookiesHash: Int = 0
 
     private val _tasks = MutableStateFlow<List<DownloadTaskState>>(emptyList())
     val tasks: StateFlow<List<DownloadTaskState>> = _tasks.asStateFlow()
@@ -259,6 +267,22 @@ class VaultDownloadManager(
         }
     }
 
+    /**
+     * Background warm-up invoked from `VaultGalleryApp.onCreate()`: pre-initializes yt-dlp,
+     * FFmpeg, aria2c, and caches `ytdlp_cookies.txt` so QuickDownload starts instantly with zero cold lag.
+     */
+    fun warmUpAsync() {
+        scope.launch {
+            ensureInitialized()
+            runCatching {
+                val settings = preferences.snapshot()
+                if (settings.downloadCookiesEnabled && settings.downloadCookiesText.isNotBlank()) {
+                    prepareCookiesFile(settings.downloadCookiesText)
+                }
+            }
+        }
+    }
+
     suspend fun ensureInitialized(): Result<Unit> = withContext(Dispatchers.IO) {
         if (engineInitialized) return@withContext Result.success(Unit)
         initMutex.withLock {
@@ -267,6 +291,10 @@ class VaultDownloadManager(
                 syncBundledYtDlpIfNeeded()
                 YoutubeDL.getInstance().init(context)
                 FFmpeg.getInstance().init(context)
+                aria2cInitialized = runCatching {
+                    Aria2c.getInstance().init(context)
+                    true
+                }.getOrDefault(false)
                 engineInitialized = true
                 _ytDlpVersion.value = formatCurrentVersionLabel()
             }
@@ -445,9 +473,7 @@ class VaultDownloadManager(
         VaultDownloadService.start(context)
 
         val job = scope.launch {
-            concurrencySemaphore.withPermit {
-                executeTask(initial)
-            }
+            executeTask(initial)
         }
         runningJobs[taskId] = job
         job.invokeOnCompletion { runningJobs.remove(taskId) }
@@ -486,131 +512,184 @@ class VaultDownloadManager(
 
     private suspend fun executeTask(task: DownloadTaskState) {
         val taskTempDir = File(context.cacheDir, "ytdlp_tmp/${task.id}").apply { mkdirs() }
+        var externalTempDir: File? = null
         try {
-            updateTask(task.id, persist = true) {
-                it.copy(status = DownloadTaskStatus.FETCHING_INFO, statusLine = "初始化 yt-dlp 引擎...")
-            }
-            ensureInitialized().getOrThrow()
+            var downloadedFile: File? = null
+            var canDirectEncryptFromInternal = false
 
-            val settings = preferences.snapshot()
-            val outputDir = sealRepository.resolvePreferredDownloadDir(settings.sealDirectoryPath)
-
-            updateTask(task.id, persist = true) {
-                it.copy(status = DownloadTaskStatus.DOWNLOADING, statusLine = "正在解析并拉取媒体流...")
-            }
-
-            val resultPathFile = File(taskTempDir, "output_filepath.txt")
-            val request = YoutubeDLRequest(task.url).apply {
-                addOption("--no-mtime")
-                addOption("--no-playlist")
-                addOption("--newline")
-                addOption("--progress")
-                if (settings.downloadConcurrentFragments > 1) {
-                    addOption("--concurrent-fragments", settings.downloadConcurrentFragments)
+            // Stage 1: Network download slot (up to 3 concurrent downloads; released before encryption!)
+            downloadSemaphore.withPermit {
+                updateTask(task.id, persist = true) {
+                    it.copy(status = DownloadTaskStatus.FETCHING_INFO, statusLine = "初始化下载引擎...")
                 }
-                addOption("-R", "3")
-                addOption("--fragment-retries", "5")
-                addOption("--socket-timeout", "15")
-                addOption("-P", outputDir.absolutePath)
-                addOption("-P", "temp:${taskTempDir.absolutePath}")
-                addOption("-o", "%(title).120B [%(id)s].%(ext)s")
-                // Use --print-to-file instead of --print so yt-dlp does NOT enter --quiet mode and streams live progress!
-                addCommands(listOf("--print-to-file", "after_move:filepath", resultPathFile.absolutePath))
+                ensureInitialized().getOrThrow()
 
-                if (settings.downloadUseArchive) {
-                    val archiveFile = File(context.filesDir, "ytdlp_archive.txt")
-                    addOption("--download-archive", archiveFile.absolutePath)
-                }
+                val settings = preferences.snapshot()
+                // Zero-copy same-partition staging: when autoEncrypt is ON and Vault is unlocked,
+                // keep BOTH temp & output inside internal cacheDir to avoid slow /sdcard FUSE double-copy!
+                canDirectEncryptFromInternal = task.autoEncrypt &&
+                    session.isUnlocked.value &&
+                    session.vaultMode.value == VaultMode.REAL
 
-                applyCommonSealNetworkOptions(settings)
-
-                if (task.formatId.isNotBlank()) {
-                    addOption("-f", task.formatId)
-                    if (task.quality != DownloadQualityPreset.AUDIO_ONLY) {
-                        addOption("--merge-output-format", "mp4")
-                    }
+                val outputDir: File
+                val effectiveTempDir: File
+                if (canDirectEncryptFromInternal) {
+                    outputDir = taskTempDir
+                    effectiveTempDir = taskTempDir
                 } else {
-                    // Match Seal's format sorting (`-S proto,vcodec:h264,ext:mp4:m4a`) instead of forcing
-                    // `-f bestvideo+bestaudio`, so X/Twitter & Douyin grab fast direct progressive HTTPS MP4
-                    // instead of stalling on hundreds of segmented HLS chunks!
-                    when (task.quality) {
-                        DownloadQualityPreset.BEST -> {
-                            addOption("-S", "proto,vcodec:h264,ext:mp4:m4a")
-                            addOption("--merge-output-format", "mp4")
-                        }
-                        DownloadQualityPreset.P1080 -> {
-                            addOption("-S", "res:1080,proto,vcodec:h264,ext:mp4:m4a")
-                            addOption("--merge-output-format", "mp4")
-                        }
-                        DownloadQualityPreset.P720 -> {
-                            addOption("-S", "res:720,proto,vcodec:h264,ext:mp4:m4a")
-                            addOption("--merge-output-format", "mp4")
-                        }
-                        DownloadQualityPreset.AUDIO_ONLY -> {
-                            addOption("-x")
-                            addOption("--audio-format", "m4a")
-                        }
+                    outputDir = sealRepository.resolvePreferredDownloadDir(settings.sealDirectoryPath)
+                    val sameFsTmp = File(outputDir, ".tmp_vault/${task.id}")
+                    effectiveTempDir = if (sameFsTmp.mkdirs() || sameFsTmp.isDirectory) {
+                        externalTempDir = sameFsTmp
+                        sameFsTmp
+                    } else {
+                        taskTempDir
                     }
                 }
 
-                // Append optional custom yt-dlp flags cleanly
-                if (settings.downloadCustomArgs.isNotBlank()) {
-                    val tokens = settings.downloadCustomArgs.trim().split(Regex("\\s+"))
-                    var i = 0
-                    while (i < tokens.size) {
-                        val tok = tokens[i]
-                        if (tok.startsWith("-") && i + 1 < tokens.size && !tokens[i + 1].startsWith("-")) {
-                            addOption(tok, tokens[i + 1])
-                            i += 2
-                        } else {
-                            addOption(tok)
-                            i++
-                        }
-                    }
-                }
-            }
-
-            val beforeSnapshot = outputDir.listFiles()?.map { it.absolutePath }?.toSet().orEmpty()
-
-            val response = YoutubeDL.getInstance().execute(request, task.id) { progress, etaInSeconds, line ->
-                val trimmedLine = line.trim()
-                val isMerging = trimmedLine.contains("[Merger]", ignoreCase = true) ||
-                    trimmedLine.contains("Merging formats", ignoreCase = true) ||
-                    trimmedLine.contains("[ExtractAudio]", ignoreCase = true)
-                val parsedProgress = if (progress >= 0f) (progress / 100f).coerceIn(0f, 1f) else -1f
-
-                updateTask(task.id, persist = false) { cur ->
-                    val nextStatus = if (isMerging) DownloadTaskStatus.MERGING else DownloadTaskStatus.DOWNLOADING
-                    cur.copy(
-                        status = nextStatus,
-                        progress = if (parsedProgress >= 0f) parsedProgress else cur.progress,
-                        etaSeconds = etaInSeconds,
-                        statusLine = when {
-                            isMerging -> "FFmpeg 正在无损封装 MP4..."
-                            parsedProgress >= 0f && etaInSeconds > 0L ->
-                                "${(parsedProgress * 100).toInt()}% · 剩余 ${etaInSeconds}s"
-                            trimmedLine.isNotEmpty() -> trimmedLine.take(64)
-                            else -> cur.statusLine
-                        },
+                val useAria2c = settings.downloadUseAria2c && aria2cInitialized
+                updateTask(task.id, persist = true) {
+                    it.copy(
+                        status = DownloadTaskStatus.DOWNLOADING,
+                        statusLine = if (useAria2c) "正在解析并启动多线程拉取..." else "正在解析并拉取媒体流...",
                     )
                 }
+
+                val resultPathFile = File(taskTempDir, "output_filepath.txt")
+                val request = YoutubeDLRequest(task.url).apply {
+                    addOption("--no-mtime")
+                    addOption("--no-playlist")
+                    addOption("--newline")
+                    addOption("--progress")
+                    if (useAria2c) {
+                        addOption("--downloader", "libaria2c.so")
+                        addOption("--downloader", "dash,m3u8:native")
+                        addOption(
+                            "--downloader-args",
+                            "aria2c:-x 8 -s 8 -k 1M --file-allocation=none --summary-interval=1",
+                        )
+                    } else if (settings.downloadConcurrentFragments > 1) {
+                        addOption("--concurrent-fragments", settings.downloadConcurrentFragments)
+                    }
+                    addOption("-R", "2")
+                    addOption("--fragment-retries", "4")
+                    addOption("--socket-timeout", "10")
+                    addOption("-P", outputDir.absolutePath)
+                    addOption("-P", "temp:${effectiveTempDir.absolutePath}")
+                    addOption("-o", "%(title).120B [%(id)s].%(ext)s")
+                    // Use --print-to-file instead of --print so yt-dlp does NOT enter --quiet mode and streams live progress!
+                    addCommands(listOf("--print-to-file", "after_move:filepath", resultPathFile.absolutePath))
+
+                    if (settings.downloadUseArchive) {
+                        val archiveFile = File(context.filesDir, "ytdlp_archive.txt")
+                        addOption("--download-archive", archiveFile.absolutePath)
+                    }
+
+                    applyCommonSealNetworkOptions(settings)
+
+                    if (task.formatId.isNotBlank()) {
+                        addOption("-f", task.formatId)
+                        if (task.quality != DownloadQualityPreset.AUDIO_ONLY) {
+                            addOption("--merge-output-format", "mp4")
+                        }
+                    } else {
+                        // Match Seal's format sorting (`-S proto,vcodec:h264,ext:mp4:m4a`) instead of forcing
+                        // `-f bestvideo+bestaudio`, so X/Twitter & Douyin grab fast direct progressive HTTPS MP4
+                        // instead of stalling on hundreds of segmented HLS chunks!
+                        when (task.quality) {
+                            DownloadQualityPreset.BEST -> {
+                                addOption("-S", "proto,vcodec:h264,ext:mp4:m4a")
+                                addOption("--merge-output-format", "mp4")
+                            }
+                            DownloadQualityPreset.P1080 -> {
+                                addOption("-S", "res:1080,proto,vcodec:h264,ext:mp4:m4a")
+                                addOption("--merge-output-format", "mp4")
+                            }
+                            DownloadQualityPreset.P720 -> {
+                                addOption("-S", "res:720,proto,vcodec:h264,ext:mp4:m4a")
+                                addOption("--merge-output-format", "mp4")
+                            }
+                            DownloadQualityPreset.AUDIO_ONLY -> {
+                                addOption("-x")
+                                addOption("--audio-format", "m4a")
+                            }
+                        }
+                    }
+
+                    // Append optional custom yt-dlp flags cleanly
+                    if (settings.downloadCustomArgs.isNotBlank()) {
+                        val tokens = settings.downloadCustomArgs.trim().split(Regex("\\s+"))
+                        var i = 0
+                        while (i < tokens.size) {
+                            val tok = tokens[i]
+                            if (tok.startsWith("-") && i + 1 < tokens.size && !tokens[i + 1].startsWith("-")) {
+                                addOption(tok, tokens[i + 1])
+                                i += 2
+                            } else {
+                                addOption(tok)
+                                i++
+                            }
+                        }
+                    }
+                }
+
+                val beforeSnapshot = outputDir.listFiles()?.map { it.absolutePath }?.toSet().orEmpty()
+
+                val response = YoutubeDL.getInstance().execute(request, task.id) { progress, etaInSeconds, line ->
+                    val trimmedLine = line.trim()
+                    val isMerging = trimmedLine.contains("[Merger]", ignoreCase = true) ||
+                        trimmedLine.contains("Merging formats", ignoreCase = true) ||
+                        trimmedLine.contains("[ExtractAudio]", ignoreCase = true)
+                    val aria2 = parseAria2Progress(trimmedLine)
+                    val parsedProgress = when {
+                        progress >= 0f -> (progress / 100f).coerceIn(0f, 1f)
+                        aria2 != null -> aria2.fraction
+                        else -> -1f
+                    }
+
+                    updateTask(task.id, persist = false) { cur ->
+                        val nextStatus = if (isMerging) DownloadTaskStatus.MERGING else DownloadTaskStatus.DOWNLOADING
+                        cur.copy(
+                            status = nextStatus,
+                            progress = if (parsedProgress >= 0f) parsedProgress else cur.progress,
+                            etaSeconds = etaInSeconds,
+                            statusLine = when {
+                                isMerging -> "FFmpeg 正在无损封装 MP4..."
+                                aria2 != null -> aria2.displayLine
+                                parsedProgress >= 0f && etaInSeconds > 0L ->
+                                    "${(parsedProgress * 100).toInt()}% · 剩余 ${etaInSeconds}s"
+                                parsedProgress >= 0f ->
+                                    "${(parsedProgress * 100).toInt()}% 下载中..."
+                                trimmedLine.isNotEmpty() -> trimmedLine.take(64)
+                                else -> cur.statusLine
+                            },
+                        )
+                    }
+                }
+
+                val printedPath = runCatching {
+                    resultPathFile.takeIf { it.isFile }?.readLines()
+                        ?.map { it.trim() }
+                        ?.lastOrNull { it.startsWith("/") && File(it).isFile }
+                }.getOrNull()
+                    ?: response.out
+                        .lineSequence()
+                        .map { it.trim() }
+                        .lastOrNull { it.startsWith("/") && File(it).isFile }
+
+                downloadedFile = printedPath?.let(::File)?.takeIf { it.isFile }
+                    ?: outputDir.listFiles()
+                        ?.filter {
+                            it.isFile &&
+                                it.name != "output_filepath.txt" &&
+                                it.absolutePath !in beforeSnapshot &&
+                                SealHiddenRepository.isValidSealMediaFile(it.name, it.length(), inTmpDir = false)
+                        }
+                        ?.maxByOrNull { it.lastModified() }
             }
 
-            val printedPath = runCatching {
-                resultPathFile.takeIf { it.isFile }?.readLines()
-                    ?.map { it.trim() }
-                    ?.lastOrNull { it.startsWith("/") && File(it).isFile }
-            }.getOrNull()
-                ?: response.out
-                    .lineSequence()
-                    .map { it.trim() }
-                    .lastOrNull { it.startsWith("/") && File(it).isFile }
-
-            val outputFile: File? = printedPath?.let(::File)?.takeIf { it.isFile }
-                ?: outputDir.listFiles()
-                    ?.filter { it.isFile && it.absolutePath !in beforeSnapshot && SealHiddenRepository.isValidSealMediaFile(it.name, it.length(), inTmpDir = false) }
-                    ?.maxByOrNull { it.lastModified() }
-
+            // Stage 2: Decoupled local AES-256-GCM Vault encryption pipeline (does NOT block next download!)
+            val outputFile = downloadedFile
             var encryptedIntoVault = false
             var resolvedOutputHandle: String? = outputFile?.absolutePath
             var queuedForUnlockImport = false
@@ -623,14 +702,16 @@ class VaultDownloadManager(
                             title = finalTitle,
                             status = DownloadTaskStatus.IMPORTING,
                             progress = 1f,
-                            statusLine = "正在自动加密导入影库...",
+                            statusLine = "正在高速加密入库...",
                         )
                     }
-                    val importSummary = mediaRepository.importLocalFiles(
-                        files = listOf(outputFile),
-                        deleteOriginals = true,
-                        targetFolderId = null,
-                    )
+                    val importSummary = encryptSemaphore.withPermit {
+                        mediaRepository.importLocalFiles(
+                            files = listOf(outputFile),
+                            deleteOriginals = true,
+                            targetFolderId = null,
+                        )
+                    }
                     if (importSummary.importedCount > 0 || importSummary.duplicateCount > 0) {
                         encryptedIntoVault = true
                         val importedId = importSummary.importedMediaIds.firstOrNull()
@@ -638,8 +719,20 @@ class VaultDownloadManager(
                         syncManager.enqueueAutoBackupIfEnabled()
                     }
                 } else {
-                    // Vault is locked (e.g. background Share-to-Download): queue for automatic import on next unlock
-                    preferences.addPendingAutoEncryptPath(outputFile.absolutePath)
+                    // Vault locked while downloading (or locked mid-download): move out of cacheDir if staged internally
+                    val persistPath = if (canDirectEncryptFromInternal) {
+                        val safeDir = sealRepository.resolvePreferredDownloadDir(preferences.snapshot().sealDirectoryPath)
+                        val dest = File(safeDir, outputFile.name)
+                        runCatching {
+                            outputFile.copyTo(dest, overwrite = true)
+                            outputFile.delete()
+                            dest.absolutePath
+                        }.getOrDefault(outputFile.absolutePath)
+                    } else {
+                        outputFile.absolutePath
+                    }
+                    resolvedOutputHandle = persistPath
+                    preferences.addPendingAutoEncryptPath(persistPath)
                     queuedForUnlockImport = true
                 }
             }
@@ -710,6 +803,7 @@ class VaultDownloadManager(
             }
         } finally {
             runCatching { taskTempDir.deleteRecursively() }
+            runCatching { externalTempDir?.deleteRecursively() }
         }
     }
 
@@ -769,6 +863,10 @@ class VaultDownloadManager(
         if (cookiesText.isBlank()) return null
         return runCatching {
             val file = File(context.filesDir, "ytdlp_cookies.txt")
+            val textHash = cookiesText.hashCode()
+            if (file.isFile && file.length() > 0L && textHash == lastWrittenCookiesHash) {
+                return@runCatching file
+            }
             val parsed = WebViewCookieExtractor.parseNetscapeCookies(cookiesText)
             val content = if (parsed.isNotEmpty()) {
                 val normalized = WebViewCookieExtractor.ensureXSubdomainAuthCookies(parsed)
@@ -778,6 +876,7 @@ class VaultDownloadManager(
                 if (cleaned.startsWith("# Netscape")) "$cleaned\n" else WebViewCookieExtractor.NETSCAPE_HEADER + "$cleaned\n"
             }
             file.writeText(content)
+            lastWrittenCookiesHash = textHash
             file
         }.getOrNull()
     }
@@ -826,5 +925,29 @@ class VaultDownloadManager(
         private const val TAG = "VaultDownloadManager"
         private const val BUNDLED_STAMP_FILE = ".vault_bundled_stamp"
         private const val BUNDLED_YTDLP_STAMP = "2026.12.12-douyin-pr17826-v1"
+        private val ARIA2_PROGRESS_REGEX = Regex("""\((\d{1,3})%\)""")
+        private val ARIA2_SPEED_REGEX = Regex("""DL:([0-9.]+[A-Za-z]+)""")
+        private val ARIA2_ETA_REGEX = Regex("""ETA:([0-9a-zA-Z]+)""")
+
+        internal data class Aria2Progress(
+            val fraction: Float,
+            val displayLine: String,
+        )
+
+        internal fun parseAria2Progress(line: String): Aria2Progress? {
+            if (!line.startsWith("[#")) return null
+            val pct = ARIA2_PROGRESS_REGEX.find(line)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: return null
+            val speed = ARIA2_SPEED_REGEX.find(line)?.groupValues?.getOrNull(1)
+            val eta = ARIA2_ETA_REGEX.find(line)?.groupValues?.getOrNull(1)
+            val display = buildString {
+                append("$pct%")
+                if (!speed.isNullOrBlank()) append(" · $speed/s")
+                if (!eta.isNullOrBlank()) append(" · 剩余 $eta")
+            }
+            return Aria2Progress(
+                fraction = (pct / 100f).coerceIn(0f, 1f),
+                displayLine = display,
+            )
+        }
     }
 }
