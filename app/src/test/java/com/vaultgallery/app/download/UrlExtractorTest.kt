@@ -49,6 +49,14 @@ class UrlExtractorTest {
             "https://x.com/user/status/1234567890?s=20&t=9",
             UrlExtractor.extractBestUrl("https://x.com/", "<a href=\"https://x.com/user/status/1234567890?s=20&amp;t=9\">link</a>"),
         )
+        assertEquals(
+            "https://x.com/miu6945/status/2132974364190507008?t=abcK_s19&s=19",
+            UrlExtractor.extractFirstUrl("https://x.com/miu6945/status/2132974364190507008?t=abcK_s19&s=19"),
+        )
+        assertEquals(
+            "https://x.com/lamsk_test/status/1234567890123456789?s=20",
+            UrlExtractor.extractFirstUrl("https://x.com/lamsk_test/status/1234567890123456789?s=20"),
+        )
     }
 
     @Test

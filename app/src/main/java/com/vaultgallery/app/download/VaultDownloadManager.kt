@@ -139,7 +139,10 @@ private data class RawYtDlpFormat(
  */
 object UrlExtractor {
     private val INVISIBLE_FORMAT_CHARS = Regex("[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD]")
-    private val URL_REGEX = Regex("""https?://[^\s"'<>()\[\]{}\u0080-\uFFFF]+""", RegexOption.IGNORE_CASE)
+    // Positive ASCII URL class with NO IGNORE_CASE / negated non-ASCII range:
+    // On Android ICU regex, `[^\u0080-\uFFFF]` + IGNORE_CASE case-folds U+017F (ſ) -> 's' and U+212A (K) -> 'k',
+    // which silently chopped every X URL right before `/status/`!
+    private val URL_REGEX = Regex("""[Hh][Tt][Tt][Pp][Ss]?://[A-Za-z0-9._~:/?#@!$&'*+,;=%-]+""")
     private val MEDIA_PATH_HINT_REGEX = Regex(
         """/(status|statuses|video|videos|reel|reels|shorts|watch|share|note|slides|BV[0-9A-Za-z]+|t/|i/)|://(v\.douyin\.com|youtu\.be|b23\.tv|t\.co|vm\.tiktok\.com|vt\.tiktok\.com)/.+""",
         RegexOption.IGNORE_CASE,
@@ -754,11 +757,13 @@ class VaultDownloadManager(
         if (cookiesText.isBlank()) return null
         return runCatching {
             val file = File(context.filesDir, "ytdlp_cookies.txt")
-            val cleaned = cookiesText.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n').trim()
-            val content = if (cleaned.startsWith("# Netscape")) {
-                "$cleaned\n"
+            val parsed = WebViewCookieExtractor.parseNetscapeCookies(cookiesText)
+            val content = if (parsed.isNotEmpty()) {
+                val normalized = WebViewCookieExtractor.ensureXSubdomainAuthCookies(parsed)
+                WebViewCookieExtractor.buildNetscapeFileContent(normalized)
             } else {
-                WebViewCookieExtractor.NETSCAPE_HEADER + "$cleaned\n"
+                val cleaned = cookiesText.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n').trim()
+                if (cleaned.startsWith("# Netscape")) "$cleaned\n" else WebViewCookieExtractor.NETSCAPE_HEADER + "$cleaned\n"
             }
             file.writeText(content)
             file
