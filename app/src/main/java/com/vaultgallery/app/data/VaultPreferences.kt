@@ -136,6 +136,7 @@ data class VaultSettingsState(
     val feedOneHandedMode: Boolean = false,
     val aiIndexOnlyCharging: Boolean = true,
     val aiModelMirror: String = "HF_MIRROR",
+    val customAiTags: List<String> = emptyList(),
     val panicShakeEnabled: Boolean = false,
     val panicFlipFaceDownEnabled: Boolean = false,
 ) {
@@ -205,6 +206,7 @@ class VaultPreferences(private val context: Context) {
         val FEED_ONE_HANDED_MODE = booleanPreferencesKey("feed_one_handed_mode")
         val AI_INDEX_ONLY_CHARGING = booleanPreferencesKey("ai_index_only_charging")
         val AI_MODEL_MIRROR = stringPreferencesKey("ai_model_mirror")
+        val CUSTOM_AI_TAGS = stringPreferencesKey("custom_ai_tags_json")
         val PANIC_SHAKE = booleanPreferencesKey("panic_shake_enabled")
         val PANIC_FLIP = booleanPreferencesKey("panic_flip_face_down_enabled")
         val VIDEO_PLAYBACK_PREFS = stringPreferencesKey("video_playback_prefs_json")
@@ -288,6 +290,9 @@ class VaultPreferences(private val context: Context) {
             feedOneHandedMode = prefs[Keys.FEED_ONE_HANDED_MODE] ?: false,
             aiIndexOnlyCharging = prefs[Keys.AI_INDEX_ONLY_CHARGING] ?: true,
             aiModelMirror = prefs[Keys.AI_MODEL_MIRROR] ?: "HF_MIRROR",
+            customAiTags = prefs[Keys.CUSTOM_AI_TAGS]?.let { raw ->
+                runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
+            } ?: emptyList(),
             panicShakeEnabled = prefs[Keys.PANIC_SHAKE] ?: false,
             panicFlipFaceDownEnabled = prefs[Keys.PANIC_FLIP] ?: false,
         )
@@ -600,6 +605,28 @@ class VaultPreferences(private val context: Context) {
 
     suspend fun setAiModelMirror(mirror: String) {
         context.vaultDataStore.edit { it[Keys.AI_MODEL_MIRROR] = mirror }
+    }
+
+    suspend fun addCustomAiTag(tag: String) {
+        val cleaned = tag.trim().removePrefix("#")
+        if (cleaned.isEmpty()) return
+        context.vaultDataStore.edit { prefs ->
+            val current = prefs[Keys.CUSTOM_AI_TAGS]?.let { raw ->
+                runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
+            } ?: emptyList()
+            val updated = (listOf(cleaned) + current.filterNot { it.equals(cleaned, ignoreCase = true) }).take(30)
+            prefs[Keys.CUSTOM_AI_TAGS] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun removeCustomAiTag(tag: String) {
+        context.vaultDataStore.edit { prefs ->
+            val current = prefs[Keys.CUSTOM_AI_TAGS]?.let { raw ->
+                runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
+            } ?: return@edit
+            val updated = current.filterNot { it.equals(tag, ignoreCase = true) }
+            prefs[Keys.CUSTOM_AI_TAGS] = json.encodeToString(updated)
+        }
     }
 
     suspend fun setPanicShakeEnabled(enabled: Boolean) {

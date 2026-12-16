@@ -1,5 +1,8 @@
 package com.vaultgallery.app.ui.screens
 
+import android.graphics.Color as AndroidColor
+import android.graphics.drawable.BitmapDrawable
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -319,13 +322,22 @@ private fun FavoritesHeroBanner(
     onRandomPlay: () -> Unit,
 ) {
     val colors = VaultTheme.colors
-    val coverModel: Any? = remember(leadVideo.key) {
+    var ambientGlowColor by remember(leadVideo.key) { mutableStateOf(RoseDanger) }
+    val animatedGlow by animateColorAsState(targetValue = ambientGlowColor, label = "heroAmbientGlow")
+
+    val coverModel: Any? = remember(leadVideo.key, leadVideo.vaultEntity?.thumbVersion) {
         val vault = leadVideo.vaultEntity
         val seal = leadVideo.sealFile
         when {
             vault != null -> {
                 val tf = thumbFileFor(vault.id)
-                if (tf.exists()) VaultEncryptedImage(tf, "image/jpeg") else null
+                if (tf.exists()) {
+                    VaultEncryptedImage(
+                        file = tf,
+                        mimeType = "image/jpeg",
+                        versionKey = vault.thumbVersion.toLong() * 31L + tf.lastModified(),
+                    )
+                } else null
             }
             seal != null -> LocalVideoThumbnail(file = seal.file, lastModified = seal.lastModified)
             else -> null
@@ -335,7 +347,7 @@ private fun FavoritesHeroBanner(
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = colors.cardSurface,
-        border = BorderStroke(1.dp, RoseDanger.copy(alpha = 0.35f)),
+        border = BorderStroke(1.dp, animatedGlow.copy(alpha = 0.45f)),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 6.dp, vertical = 6.dp)
@@ -348,17 +360,23 @@ private fun FavoritesHeroBanner(
                     imageLoader = imageLoader,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
+                    onSuccess = { state ->
+                        val bmp = (state.result.drawable as? BitmapDrawable)?.bitmap
+                        if (bmp != null && !bmp.isRecycled) {
+                            ambientGlowColor = extractMutedAmbientColor(bmp)
+                        }
+                    },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
-            // Moody cinema scrim over cover
+            // Moody cinema scrim tinted subtly with RAM-extracted ambient cover hue
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                Color(0xAA11131C),
+                                animatedGlow.copy(alpha = 0.30f),
                                 Color(0xE80D1018),
                             )
                         )
@@ -503,4 +521,39 @@ private fun FavoritePosterTile(
             )
         }
     }
+}
+
+/**
+ * Extracts a soft, cinema-grade muted ambient accent color directly from an in-memory Bitmap
+ * (saturation clamped <= 35%, value clamped <= 55%) with zero disk writes.
+ */
+private fun extractMutedAmbientColor(bitmap: android.graphics.Bitmap): Color {
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w <= 4 || h <= 4) return RoseDanger
+    var rSum = 0L
+    var gSum = 0L
+    var bSum = 0L
+    var count = 0
+    val stepX = (w / 12).coerceAtLeast(1)
+    val stepY = (h / 12).coerceAtLeast(1)
+    var y = 0
+    while (y < h) {
+        var x = 0
+        while (x < w) {
+            val px = bitmap.getPixel(x, y)
+            rSum += (px shr 16) and 0xFF
+            gSum += (px shr 8) and 0xFF
+            bSum += px and 0xFF
+            count++
+            x += stepX
+        }
+        y += stepY
+    }
+    if (count == 0) return RoseDanger
+    val hsv = FloatArray(3)
+    AndroidColor.RGBToHSV((rSum / count).toInt(), (gSum / count).toInt(), (bSum / count).toInt(), hsv)
+    hsv[1] = hsv[1].coerceIn(0.18f, 0.35f)
+    hsv[2] = hsv[2].coerceIn(0.28f, 0.52f)
+    return Color(AndroidColor.HSVToColor(hsv))
 }

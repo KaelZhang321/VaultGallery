@@ -104,6 +104,7 @@ dependencies {
     implementation(libs.youtubedl.android.library)
     implementation(libs.youtubedl.android.ffmpeg)
     implementation(libs.youtubedl.android.aria2c)
+    implementation(libs.onnxruntime.android)
 
     testImplementation(libs.junit4)
 }

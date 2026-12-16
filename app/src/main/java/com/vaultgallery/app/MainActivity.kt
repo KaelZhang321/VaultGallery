@@ -86,6 +86,7 @@ import com.vaultgallery.app.security.AppIconDisguiseManager
 import com.vaultgallery.app.security.PanicLockSensorMonitor
 import com.vaultgallery.app.ui.DriveAuthAction
 import com.vaultgallery.app.ui.FeedSourceFilter
+import com.vaultgallery.app.ui.UnifiedLibraryItem
 import com.vaultgallery.app.ui.VaultGateState
 import com.vaultgallery.app.ui.VaultUiEvent
 import com.vaultgallery.app.ui.VaultViewModel
@@ -96,6 +97,7 @@ import com.vaultgallery.app.ui.screens.DownloadScreen
 import com.vaultgallery.app.ui.screens.DuplicateCleanerScreen
 import com.vaultgallery.app.ui.screens.FavoritesScreen
 import com.vaultgallery.app.ui.screens.GlobalSearchScreen
+import com.vaultgallery.app.ui.screens.LivePreviewSheet
 import com.vaultgallery.app.ui.screens.LocalAiCenterScreen
 import com.vaultgallery.app.ui.screens.LockScreen
 import com.vaultgallery.app.ui.screens.MediaViewerScreen
@@ -475,6 +477,7 @@ class MainActivity : FragmentActivity() {
                         }
 
                         var coverPickerTarget by remember { mutableStateOf<VaultMediaEntity?>(null) }
+                        var livePreviewTarget by remember { mutableStateOf<UnifiedLibraryItem?>(null) }
                         var similarHitsDialog by remember { mutableStateOf<List<AiSemanticSearchHit>?>(null) }
 
                         fun launchFindSimilar(mediaKey: String) {
@@ -541,6 +544,7 @@ class MainActivity : FragmentActivity() {
                                                 durationFilter = durationFilter,
                                                 layoutMode = settings.layoutMode,
                                                 swipeActionsEnabled = settings.swipeActionsEnabled,
+                                                livePreviewEnabled = settings.livePreviewEnabled,
                                                 reclaimableLocalBytes = reclaimableLocalBytes,
                                                 importProgress = importProgress,
                                                 syncState = syncState,
@@ -572,6 +576,7 @@ class MainActivity : FragmentActivity() {
                                             onCycleLayoutMode = { viewModel.cycleLayoutMode() },
                                             onSetLayoutMode = { viewModel.setLayoutMode(it) },
                                             onEditCover = { entity -> coverPickerTarget = entity },
+                                            onLivePreview = { item -> livePreviewTarget = item },
                                             onFindSimilar = { item -> launchFindSimilar(item.key) },
                                             onImportClick = { launchPhotoPicker() },
                                             onRefreshSeal = { viewModel.refreshSealFolder() },
@@ -864,6 +869,7 @@ class MainActivity : FragmentActivity() {
                                             onSetThemeMode = { viewModel.setThemeMode(it) },
                                             onToggleOledPureBlack = { viewModel.setOledPureBlack(it) },
                                             onToggleSwipeActions = { viewModel.setSwipeActionsEnabled(it) },
+                                            onToggleLivePreview = { viewModel.setLivePreviewEnabled(it) },
                                             onToggleFeedOneHanded = { viewModel.setFeedOneHandedMode(it) },
                                             onRefreshCacheSize = {
                                                 viewModel.refreshRemoteCacheSize()
@@ -1077,10 +1083,32 @@ class MainActivity : FragmentActivity() {
                                 )
                             }
 
+                            val previewTarget = livePreviewTarget
+                            if (previewTarget != null) {
+                                LivePreviewSheet(
+                                    item = previewTarget,
+                                    container = vaultApp.container,
+                                    onPlayNow = {
+                                        openVaultOrSealInProPlayer(previewTarget.vaultEntity, previewTarget.sealFile)
+                                    },
+                                    onEditCover = previewTarget.vaultEntity?.let { ent ->
+                                        { coverPickerTarget = ent }
+                                    },
+                                    onFindSimilar = { launchFindSimilar(previewTarget.key) },
+                                    onDismiss = { livePreviewTarget = null },
+                                )
+                            }
+
                             val simHits = similarHitsDialog
                             if (simHits != null) {
                                 val itemMap = remember(allUnifiedLibraryItems) {
                                     allUnifiedLibraryItems.associateBy { it.key }
+                                }
+                                val videoHitKeys = remember(simHits, itemMap) {
+                                    simHits.mapNotNull { hit ->
+                                        val t = itemMap[hit.mediaKey]
+                                        if (t != null && t.mediaType == com.vaultgallery.app.data.MediaType.VIDEO) t.key else null
+                                    }
                                 }
                                 AlertDialog(
                                     onDismissRequest = { similarHitsDialog = null },
@@ -1126,6 +1154,19 @@ class MainActivity : FragmentActivity() {
                                         }
                                     },
                                     confirmButton = {
+                                        if (videoHitKeys.isNotEmpty()) {
+                                            TextButton(
+                                                onClick = {
+                                                    similarHitsDialog = null
+                                                    viewModel.openSimilarKeysInFeed(videoHitKeys)
+                                                    navigateToTopTab("feed")
+                                                }
+                                            ) {
+                                                Text("沉浸刷连播", fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    },
+                                    dismissButton = {
                                         TextButton(onClick = { similarHitsDialog = null }) { Text("关闭") }
                                     },
                                 )

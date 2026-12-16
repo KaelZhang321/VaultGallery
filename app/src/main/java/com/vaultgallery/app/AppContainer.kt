@@ -15,6 +15,9 @@ import com.vaultgallery.app.data.VaultPreferences
 import com.vaultgallery.app.download.VaultDownloadManager
 import com.vaultgallery.app.media.EncryptedChunkCache
 import com.vaultgallery.app.media.createVaultImageLoader
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import java.io.File
 
 class AppContainer(context: Context) {
@@ -71,5 +74,8 @@ class AppContainer(context: Context) {
     fun lockVaultAndClearMemory() {
         session.lock()
         imageLoader.memoryCache?.clear()
+        CoroutineScope(Dispatchers.IO).launch {
+            localAiEngine.releaseNeuralSessions()
+        }
     }
 }

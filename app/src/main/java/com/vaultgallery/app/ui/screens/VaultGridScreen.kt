@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
@@ -169,6 +170,7 @@ fun VaultGridScreen(
     durationFilter: DurationFilter = DurationFilter.ALL,
     layoutMode: GalleryLayoutMode,
     swipeActionsEnabled: Boolean = true,
+    livePreviewEnabled: Boolean = true,
     reclaimableLocalBytes: Long,
     importProgress: ImportProgress,
     syncState: SyncProgressState,
@@ -198,6 +200,7 @@ fun VaultGridScreen(
     onCycleLayoutMode: () -> Unit,
     onSetLayoutMode: (GalleryLayoutMode) -> Unit = { onCycleLayoutMode() },
     onEditCover: (VaultMediaEntity) -> Unit = {},
+    onLivePreview: (UnifiedLibraryItem) -> Unit = {},
     onFindSimilar: (UnifiedLibraryItem) -> Unit = {},
     onImportClick: () -> Unit,
     onRefreshSeal: () -> Unit,
@@ -351,6 +354,16 @@ fun VaultGridScreen(
                                 ) {
                                     Icon(Icons.Default.Edit, contentDescription = "重命名")
                                 }
+                                if (livePreviewEnabled && single.mediaType == MediaType.VIDEO) {
+                                    IconButton(
+                                        onClick = {
+                                            selectedKeys = emptySet()
+                                            onLivePreview(single)
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.PlayCircleOutline, contentDescription = "静默动态预览", tint = colors.success)
+                                    }
+                                }
                                 if (single.vaultEntity != null && single.mediaType == MediaType.VIDEO) {
                                     IconButton(
                                         onClick = {
@@ -423,13 +436,15 @@ fun VaultGridScreen(
                                             modifier = Modifier.size(15.dp),
                                         )
                                     }
-                                    Text(
-                                        text = "共 $videoCount 个视频 · 点此进设置",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.textSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    AnimatedVisibility(visible = !isScrollingDown) {
+                                        Text(
+                                            text = "共 $videoCount 个视频 · 点此进设置",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.textSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
                         },

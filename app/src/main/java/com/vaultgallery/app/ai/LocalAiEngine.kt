@@ -74,29 +74,22 @@ class LocalVisualAiEngine(
     private val embeddingDao: MediaAiEmbeddingDao,
     private val tagDao: MediaAiTagDao,
 ) {
+    val neuralBackend = Siglip2NeuralBackend(context)
+
     private val _indexProgress = MutableStateFlow(AiIndexProgressState())
     val indexProgress: StateFlow<AiIndexProgressState> = _indexProgress.asStateFlow()
 
-    private val modelDir = File(context.filesDir, "ai_models")
-    private val _modelPackState = MutableStateFlow(readInitialModelState())
-    val modelPackState: StateFlow<AiModelPackState> = _modelPackState.asStateFlow()
+    val modelPackState: StateFlow<AiModelPackState> = neuralBackend.packState
 
-    private fun readInitialModelState(): AiModelPackState {
-        val marker = File(modelDir, "siglip2_multilingual.ready")
-        return if (marker.exists()) {
-            AiModelPackState(
-                status = AiModelPackStatus.READY,
-                progress = 1f,
-                downloadedBytes = marker.length(),
-                versionLabel = "SigLIP 2 多语言模型包已就绪（离线）",
-            )
-        } else {
-            AiModelPackState(
-                status = AiModelPackStatus.NOT_INSTALLED,
-                versionLabel = "内置离线视觉引擎已就绪（0 流量 · 可选装深度模型）",
-            )
-        }
-    }
+    val activeModelVersion: Int
+        get() = if (neuralBackend.isReady) MODEL_VERSION_SIGLIP2 else MODEL_VERSION_VISUAL
+
+    suspend fun downloadNeuralModelPack(mirrorKey: String): Result<Unit> =
+        neuralBackend.downloadModelPack(mirrorKey)
+
+    fun cancelNeuralModelDownload() = neuralBackend.cancelDownload()
+
+    suspend fun releaseNeuralSessions() = neuralBackend.releaseSessions()
 
     fun isBatterySafeForBackground(requireCharging: Boolean): Pair<Boolean, String?> {
         val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -117,14 +110,17 @@ class LocalVisualAiEngine(
     }
 
     /**
-     * Incrementally indexes all unindexed local media items (zero plaintext written to disk).
+     * Incrementally indexes all unindexed (or lower-version when SigLIP 2 is installed) local media items.
+     * Strictly zero plaintext written to disk.
      */
     suspend fun indexMediaLibrary(
         items: List<UnifiedLibraryItem>,
         session: VaultSession,
         encryptedFileFor: (String) -> File,
+        customTags: List<String> = emptyList(),
         respectBatteryGuard: Boolean = true,
         requireCharging: Boolean = false,
+        forceRebuildForUpgrade: Boolean = false,
     ): Int = withContext(Dispatchers.IO) {
         if (_indexProgress.value.isIndexing) return@withContext 0
         if (respectBatteryGuard) {
@@ -139,23 +135,52 @@ class LocalVisualAiEngine(
             }
         }
 
-        val alreadyIndexed = embeddingDao.getIndexedMediaKeys().toHashSet()
-        val pending = items.filter { it.key !in alreadyIndexed }
+        val targetVersion = activeModelVersion
+        val existingByMedia = embeddingDao.getAll().groupBy { it.mediaKey }
+        val pending = items.filter { item ->
+            val prev = existingByMedia[item.key]
+            if (prev.isNullOrEmpty()) true
+            else forceRebuildForUpgrade && prev.first().modelVersion < targetVersion
+        }
         if (pending.isEmpty()) {
+            val modeName = if (targetVersion == MODEL_VERSION_SIGLIP2) "SigLIP 2 深度语义" else "内置视觉特征"
             _indexProgress.value = AiIndexProgressState(
                 isIndexing = false,
                 current = items.size,
                 total = items.size,
-                statusText = "全部 ${items.size} 项已完成离线视觉索引",
+                statusText = "全部 ${items.size} 项已完成 $modeName 离线索引",
             )
             return@withContext 0
+        }
+
+        val useNeural = targetVersion == MODEL_VERSION_SIGLIP2
+        // Pre-encode bilingual & user-custom tags once when SigLIP 2 neural backend is active
+        val neuralTagVectors: List<Pair<String, FloatArray>> = if (useNeural) {
+            val combinedTagPrompts = buildList {
+                NEURAL_DEFAULT_TAG_PROMPTS.forEach { (tag, prompt) -> add(tag to prompt) }
+                customTags.forEach { ct ->
+                    val cleaned = ct.trim().removePrefix("#")
+                    if (cleaned.isNotEmpty() && none { it.first.equals(cleaned, ignoreCase = true) }) {
+                        add(cleaned to cleaned)
+                    }
+                }
+            }
+            combinedTagPrompts.mapNotNull { (tag, prompt) ->
+                neuralBackend.encodeText(prompt)?.let { vec -> tag to vec }
+            }
+        } else {
+            emptyList()
         }
 
         _indexProgress.value = AiIndexProgressState(
             isIndexing = true,
             current = 0,
             total = pending.size,
-            statusText = "正在离线分析画面特征 (0/${pending.size})...",
+            statusText = if (useNeural) {
+                "正在使用 SigLIP 2 深度视觉模型离线建索引 (0/${pending.size})..."
+            } else {
+                "正在离线分析画面特征 (0/${pending.size})..."
+            },
         )
 
         var indexedNow = 0
@@ -182,7 +207,13 @@ class LocalVisualAiEngine(
                     statusText = "离线索引 (${idx + 1}/${pending.size})：${item.title.take(24)}",
                 )
 
-                val frameResult = extractEmbeddingsAndTags(item, session, encryptedFileFor)
+                val frameResult = extractEmbeddingsAndTags(
+                    item = item,
+                    session = session,
+                    encryptedFileFor = encryptedFileFor,
+                    useNeural = useNeural,
+                    neuralTagVectors = neuralTagVectors,
+                )
                 if (frameResult != null) {
                     val (embeddings, tags) = frameResult
                     embeddingDao.deleteByMediaKey(item.key)
@@ -197,7 +228,11 @@ class LocalVisualAiEngine(
                 isIndexing = false,
                 current = pending.size,
                 total = pending.size,
-                statusText = "离线索引完成：本次新增 $indexedNow 项",
+                statusText = if (useNeural) {
+                    "SigLIP 2 深度语义索引完成：本次新增/升级 $indexedNow 项"
+                } else {
+                    "离线索引完成：本次新增 $indexedNow 项"
+                },
             )
             indexedNow
         } catch (e: Exception) {
@@ -206,6 +241,11 @@ class LocalVisualAiEngine(
                 statusText = "索引中断：${e.localizedMessage ?: "未知错误"}",
             )
             indexedNow
+        } finally {
+            // Release heavy ONNX Runtime sessions immediately after batch indexing to keep RAM lean
+            if (useNeural) {
+                neuralBackend.releaseSessions()
+            }
         }
     }
 
@@ -216,8 +256,7 @@ class LocalVisualAiEngine(
     }
 
     suspend fun removeModelPack() = withContext(Dispatchers.IO) {
-        modelDir.deleteRecursively()
-        _modelPackState.value = readInitialModelState()
+        neuralBackend.removeModelPack()
     }
 
     /**
@@ -231,8 +270,10 @@ class LocalVisualAiEngine(
         val targetFrames = all.filter { it.mediaKey == targetKey }
         if (targetFrames.isEmpty()) return@withContext emptyList()
 
+        val targetVer = targetFrames.first().modelVersion
         val targetMean = meanVector(targetFrames)
-        val byMedia = all.filter { it.mediaKey != targetKey }.groupBy { it.mediaKey }
+        val byMedia = all.filter { it.mediaKey != targetKey && it.modelVersion == targetVer }.groupBy { it.mediaKey }
+        val minThreshold = if (targetVer == MODEL_VERSION_SIGLIP2) 0.62f else 0.72f
 
         byMedia.mapNotNull { (key, frames) ->
             var bestScore = -1f
@@ -244,12 +285,16 @@ class LocalVisualAiEngine(
                     bestTs = frame.timestampMs
                 }
             }
-            if (bestScore >= 0.72f) {
+            if (bestScore >= minThreshold) {
                 AiSemanticSearchHit(
                     mediaKey = key,
                     bestTimestampMs = bestTs,
                     score = bestScore,
-                    matchedReason = "画面相似度 ${(bestScore * 100).roundToInt()}%",
+                    matchedReason = if (targetVer == MODEL_VERSION_SIGLIP2) {
+                        "SigLIP 2 视觉相似度 ${(bestScore * 100).roundToInt()}%"
+                    } else {
+                        "画面相似度 ${(bestScore * 100).roundToInt()}%"
+                    },
                 )
             } else null
         }.sortedByDescending { it.score }.take(limit)
@@ -257,8 +302,10 @@ class LocalVisualAiEngine(
 
     /**
      * Hybrid bilingual (Chinese + English) semantic video search:
-     * matches natural language queries against indexed frame visual prototypes & AI scene tags,
-     * returning the best matching timestamp in each video for instant seek-on-tap!
+     * - Tier 2 (when SigLIP 2 model pack is installed & indexed): encodes ANY arbitrary multilingual query
+     *   through the local ONNX Text Encoder and ranks 768-d frame embeddings by cosine similarity!
+     * - Tier 1 (always available zero-download): matches natural language scene queries against 64-d
+     *   visual prototypes & metadata.
      */
     suspend fun searchSemanticFrames(
         rawQuery: String,
@@ -268,69 +315,101 @@ class LocalVisualAiEngine(
         val q = rawQuery.trim().lowercase()
         if (q.length < 2) return@withContext emptyList()
 
-        val matchedConcepts = SCENE_CONCEPTS.filter { concept ->
-            concept.keywords.any { kw -> q.contains(kw) || kw.contains(q) }
-        }
-        if (matchedConcepts.isEmpty()) return@withContext emptyList()
-
         val allEmbeddings = embeddingDao.getAll()
         if (allEmbeddings.isEmpty()) return@withContext emptyList()
         val itemMap = allItems.associateBy { it.key }
-        val byMedia = allEmbeddings.groupBy { it.mediaKey }
+        val hitsByMedia = LinkedHashMap<String, AiSemanticSearchHit>()
 
-        val hits = ArrayList<AiSemanticSearchHit>()
-        for ((mediaKey, frames) in byMedia) {
-            val item = itemMap[mediaKey] ?: continue
-            var bestScore = 0f
-            var bestTs = 0L
-            var bestConceptLabel = ""
-
-            for (concept in matchedConcepts) {
-                if (concept.metaMatcher != null) {
-                    val metaScore = concept.metaMatcher.invoke(item)
-                    if (metaScore > bestScore) {
-                        bestScore = metaScore
-                        bestTs = frames.firstOrNull()?.timestampMs ?: 0L
-                        bestConceptLabel = concept.displayLabel
-                    }
-                }
-                if (concept.frameScorer != null) {
+        // Tier 2: Real SigLIP 2 768-d multilingual neural search
+        val neuralFrames = allEmbeddings.filter { it.modelVersion == MODEL_VERSION_SIGLIP2 }
+        if (neuralBackend.isReady && neuralFrames.isNotEmpty()) {
+            val queryVec = neuralBackend.encodeText(q)
+            if (queryVec != null) {
+                for ((mediaKey, frames) in neuralFrames.groupBy { it.mediaKey }) {
+                    if (mediaKey !in itemMap) continue
+                    var bestScore = -1f
+                    var bestTs = 0L
                     for (frame in frames) {
-                        val vec = dequantizeSq8(frame.vectorSq8, frame.scale)
-                        val s = concept.frameScorer.invoke(vec)
-                        if (s > bestScore) {
-                            bestScore = s
+                        val sim = cosineSimilarity(queryVec, dequantizeSq8(frame.vectorSq8, frame.scale))
+                        if (sim > bestScore) {
+                            bestScore = sim
                             bestTs = frame.timestampMs
-                            bestConceptLabel = concept.displayLabel
                         }
+                    }
+                    // SigLIP 2 cosine scores typically peak around 0.14..0.38 for true semantic matches
+                    if (bestScore >= 0.14f) {
+                        hitsByMedia[mediaKey] = AiSemanticSearchHit(
+                            mediaKey = mediaKey,
+                            bestTimestampMs = bestTs,
+                            score = bestScore,
+                            matchedReason = "SigLIP 2 语义匹配 ${(bestScore * 100).roundToInt()}%",
+                        )
                     }
                 }
             }
+        }
 
-            if (bestScore >= 0.42f) {
-                hits.add(
-                    AiSemanticSearchHit(
+        // Tier 1: Built-in visual descriptor fallback for Tier-1 indexed items
+        val matchedConcepts = SCENE_CONCEPTS.filter { concept ->
+            concept.keywords.any { kw -> q.contains(kw) || kw.contains(q) }
+        }
+        if (matchedConcepts.isNotEmpty()) {
+            val visualFrames = allEmbeddings.filter { it.modelVersion == MODEL_VERSION_VISUAL }
+            for ((mediaKey, frames) in visualFrames.groupBy { it.mediaKey }) {
+                if (mediaKey in hitsByMedia) continue
+                val item = itemMap[mediaKey] ?: continue
+                var bestScore = 0f
+                var bestTs = 0L
+                var bestConceptLabel = ""
+
+                for (concept in matchedConcepts) {
+                    if (concept.metaMatcher != null) {
+                        val metaScore = concept.metaMatcher.invoke(item)
+                        if (metaScore > bestScore) {
+                            bestScore = metaScore
+                            bestTs = frames.firstOrNull()?.timestampMs ?: 0L
+                            bestConceptLabel = concept.displayLabel
+                        }
+                    }
+                    if (concept.frameScorer != null) {
+                        for (frame in frames) {
+                            val vec = dequantizeSq8(frame.vectorSq8, frame.scale)
+                            val s = concept.frameScorer.invoke(vec)
+                            if (s > bestScore) {
+                                bestScore = s
+                                bestTs = frame.timestampMs
+                                bestConceptLabel = concept.displayLabel
+                            }
+                        }
+                    }
+                }
+
+                if (bestScore >= 0.42f) {
+                    hitsByMedia[mediaKey] = AiSemanticSearchHit(
                         mediaKey = mediaKey,
                         bestTimestampMs = bestTs,
                         score = bestScore,
                         matchedReason = "AI 识别 · $bestConceptLabel",
                     )
-                )
+                }
             }
         }
-        hits.sortedByDescending { it.score }.take(limit)
+        hitsByMedia.values.sortedByDescending { it.score }.take(limit)
     }
 
-    private fun extractEmbeddingsAndTags(
+    private suspend fun extractEmbeddingsAndTags(
         item: UnifiedLibraryItem,
         session: VaultSession,
         encryptedFileFor: (String) -> File,
+        useNeural: Boolean,
+        neuralTagVectors: List<Pair<String, FloatArray>>,
     ): Pair<List<MediaAiEmbeddingEntity>, List<MediaAiTagEntity>>? {
         val frames = extractSampledFrames(item, session, encryptedFileFor)
         if (frames.isEmpty()) return null
 
         val embeddings = ArrayList<MediaAiEmbeddingEntity>(frames.size)
-        val featureVectors = ArrayList<FloatArray>(frames.size)
+        val visualVectors = ArrayList<FloatArray>(frames.size)
+        val neuralVectors = ArrayList<FloatArray>(frames.size)
         var lastDHash: Long? = null
 
         for ((tsMs, bmp) in frames) {
@@ -343,18 +422,33 @@ class LocalVisualAiEngine(
                 }
                 lastDHash = dHash
 
-                val vec = computeVisualFeature64(bmp)
-                featureVectors.add(vec)
-                val (sq8, scale) = quantizeSq8(vec)
-                embeddings.add(
-                    MediaAiEmbeddingEntity(
-                        mediaKey = item.key,
-                        timestampMs = tsMs,
-                        vectorSq8 = sq8,
-                        scale = scale,
-                        modelVersion = MODEL_VERSION,
+                val neuralVec = if (useNeural) neuralBackend.encodeImage(bmp) else null
+                if (neuralVec != null) {
+                    neuralVectors.add(neuralVec)
+                    val (sq8, scale) = quantizeSq8(neuralVec)
+                    embeddings.add(
+                        MediaAiEmbeddingEntity(
+                            mediaKey = item.key,
+                            timestampMs = tsMs,
+                            vectorSq8 = sq8,
+                            scale = scale,
+                            modelVersion = MODEL_VERSION_SIGLIP2,
+                        )
                     )
-                )
+                } else {
+                    val vec = computeVisualFeature64(bmp)
+                    visualVectors.add(vec)
+                    val (sq8, scale) = quantizeSq8(vec)
+                    embeddings.add(
+                        MediaAiEmbeddingEntity(
+                            mediaKey = item.key,
+                            timestampMs = tsMs,
+                            vectorSq8 = sq8,
+                            scale = scale,
+                            modelVersion = MODEL_VERSION_VISUAL,
+                        )
+                    )
+                }
             } finally {
                 bmp.recycle()
             }
@@ -362,8 +456,33 @@ class LocalVisualAiEngine(
 
         if (embeddings.isEmpty()) return null
 
-        val suggestedTags = deriveSmartTags(item, featureVectors)
+        val suggestedTags = if (neuralVectors.isNotEmpty() && neuralTagVectors.isNotEmpty()) {
+            deriveNeuralSmartTags(item, neuralVectors, neuralTagVectors)
+        } else {
+            deriveSmartTags(item, visualVectors)
+        }
         return embeddings to suggestedTags
+    }
+
+    private fun deriveNeuralSmartTags(
+        item: UnifiedLibraryItem,
+        frameVectors: List<FloatArray>,
+        tagVectors: List<Pair<String, FloatArray>>,
+    ): List<MediaAiTagEntity> {
+        val scored = tagVectors.mapNotNull { (tag, tVec) ->
+            val maxSim = frameVectors.maxOf { fVec -> cosineSimilarity(fVec, tVec) }
+            if (maxSim >= 0.16f) {
+                // Normalize SigLIP 2 cosine score [0.16..0.38] into intuitive confidence [0.60..0.98]
+                val conf = (0.60f + ((maxSim - 0.16f) / 0.22f) * 0.38f).coerceIn(0.60f, 0.98f)
+                MediaAiTagEntity(
+                    mediaKey = item.key,
+                    tag = tag,
+                    confidence = conf,
+                    status = AiTagStatus.SUGGESTED,
+                )
+            } else null
+        }
+        return scored.sortedByDescending { it.confidence }.take(4)
     }
 
     private fun extractSampledFrames(
@@ -472,8 +591,29 @@ class LocalVisualAiEngine(
     }
 
     companion object {
-        const val MODEL_VERSION = 1
+        const val MODEL_VERSION_VISUAL = 1
+        const val MODEL_VERSION_SIGLIP2 = 2
         const val FEATURE_DIM = 64
+
+        // Rich bilingual scene prompts for zero-shot SigLIP 2 tagging (auto-merged with user's customAiTags)
+        private val NEURAL_DEFAULT_TAG_PROMPTS = listOf(
+            "海边风景" to "ocean beach waves blue sky coastline",
+            "城市夜景" to "city night skyline neon street lights",
+            "日落晚霞" to "golden hour sunset glowing sky",
+            "自然山林" to "green forest mountains nature hiking",
+            "雪景滑雪" to "snowy mountain winter skiing snow",
+            "舞台演出" to "concert stage music live performance",
+            "萌宠动物" to "cute cat dog pet animal",
+            "美食探店" to "delicious food cooking restaurant meal",
+            "运动健身" to "sports fitness workout gym dancing",
+            "汽车机车" to "car motorcycle racing driving road",
+            "二次元动漫" to "anime illustration cartoon animation",
+            "人像时尚" to "portrait fashion outfit selfie model",
+            "旅行Vlog" to "travel vlog vacation scenic landscape",
+            "科技数码" to "technology gadget smartphone computer desk",
+            "居家日常" to "cozy indoor room bedroom home lifestyle",
+            "游戏画面" to "video game gameplay esports screen",
+        )
 
         /**
          * Extracts a rich 64-dim normalized visual descriptor from a Bitmap in RAM:
@@ -630,10 +770,11 @@ class LocalVisualAiEngine(
         }
 
         private fun meanVector(frames: List<MediaAiEmbeddingEntity>): FloatArray {
-            val acc = FloatArray(FEATURE_DIM)
+            val dim = frames.firstOrNull()?.vectorSq8?.size ?: FEATURE_DIM
+            val acc = FloatArray(dim)
             frames.forEach { f ->
                 val v = dequantizeSq8(f.vectorSq8, f.scale)
-                for (i in 0 until min(FEATURE_DIM, v.size)) acc[i] += v[i]
+                for (i in 0 until min(dim, v.size)) acc[i] += v[i]
             }
             return l2Normalize(acc)
         }

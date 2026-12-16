@@ -20,26 +20,32 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import com.vaultgallery.app.ai.AiModelPackStatus
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -78,6 +84,8 @@ fun LocalAiCenterScreen(
     val colors = VaultTheme.colors
 
     var showClearConfirm by remember { mutableStateOf(false) }
+    var showUninstallModelConfirm by remember { mutableStateOf(false) }
+    var customTagDraft by remember { mutableStateOf("") }
 
     val itemByKey = remember(allItems) { allItems.associateBy { it.key } }
     val totalCount = allItems.size
@@ -225,14 +233,26 @@ fun LocalAiCenterScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Button(
-                                onClick = { viewModel.startLocalAiIndexing(ignoreChargingConstraint = true) },
+                                onClick = {
+                                    viewModel.startLocalAiIndexing(
+                                        ignoreChargingConstraint = true,
+                                        forceRebuildForUpgrade = modelState.status == AiModelPackStatus.READY,
+                                    )
+                                },
                                 enabled = !progress.isIndexing && totalCount > 0,
                                 modifier = Modifier.weight(1.4f),
                                 shape = RoundedCornerShape(12.dp),
                             ) {
                                 Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text(if (progress.isIndexing) "正在分析..." else "立即增量索引", fontSize = 13.sp)
+                                Text(
+                                    when {
+                                        progress.isIndexing -> "正在分析..."
+                                        modelState.status == AiModelPackStatus.READY -> "升级/重建深度索引"
+                                        else -> "立即增量索引"
+                                    },
+                                    fontSize = 13.sp,
+                                )
                             }
                             OutlinedButton(
                                 onClick = { showClearConfirm = true },
@@ -243,6 +263,206 @@ fun LocalAiCenterScreen(
                                 Icon(Icons.Rounded.DeleteOutline, null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("清空索引", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 1.5 On-Demand SigLIP 2 Multilingual Neural Model Pack Card (Zero APK Bloat)
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(
+                        1.dp,
+                        if (modelState.status == AiModelPackStatus.READY) colors.success.copy(alpha = 0.35f)
+                        else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (modelState.status == AiModelPackStatus.READY) {
+                                    Icons.Rounded.CheckCircle
+                                } else {
+                                    Icons.Rounded.CloudDownload
+                                },
+                                contentDescription = null,
+                                tint = if (modelState.status == AiModelPackStatus.READY) colors.success else colors.accent,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "SigLIP 2 多语言深度视觉模型包（按需下载）",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = "支持任意中英文自然语言搜片（如“白色猫咪/舞台吉他”）· 约 ${formatFileSize(modelState.totalBytes)} · SHA-256 校验",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.textSecondary,
+                                )
+                            }
+                        }
+
+                        if (modelState.status != AiModelPackStatus.READY) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = settings.aiModelMirror != "HUGGINGFACE",
+                                    onClick = { viewModel.setAiModelMirror("HF_MIRROR") },
+                                    label = { Text("国内镜像 (hf-mirror)", fontSize = 11.sp) },
+                                )
+                                FilterChip(
+                                    selected = settings.aiModelMirror == "HUGGINGFACE",
+                                    onClick = { viewModel.setAiModelMirror("HUGGINGFACE") },
+                                    label = { Text("HuggingFace 官方", fontSize = 11.sp) },
+                                )
+                            }
+                        }
+
+                        if (modelState.status == AiModelPackStatus.DOWNLOADING) {
+                            LinearProgressIndicator(
+                                progress = { modelState.progress.coerceIn(0f, 1f) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(7.dp)
+                                    .clip(RoundedCornerShape(4.dp)),
+                                color = colors.accent,
+                            )
+                            Text(
+                                text = "${modelState.versionLabel} (${formatFileSize(modelState.downloadedBytes)} / ${formatFileSize(modelState.totalBytes)})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.accent,
+                            )
+                            OutlinedButton(
+                                onClick = { viewModel.cancelAiModelDownload() },
+                                shape = RoundedCornerShape(10.dp),
+                            ) {
+                                Text("暂停/取消下载（支持断点续传）", fontSize = 12.sp)
+                            }
+                        } else if (modelState.status == AiModelPackStatus.READY) {
+                            Text(
+                                text = "✓ 已完成 SHA-256 完整性校验 · 占用 ${formatFileSize(modelState.downloadedBytes)} · 全程离线推理",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.success,
+                            )
+                            OutlinedButton(
+                                onClick = { showUninstallModelConfirm = true },
+                                shape = RoundedCornerShape(10.dp),
+                            ) {
+                                Icon(Icons.Rounded.DeleteOutline, null, tint = colors.danger, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("卸载模型包释放空间", color = colors.danger, fontSize = 12.sp)
+                            }
+                        } else {
+                            if (!modelState.errorMessage.isNullOrBlank()) {
+                                Text(
+                                    text = "上次下载异常：${modelState.errorMessage}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.danger,
+                                )
+                            }
+                            Button(
+                                onClick = { viewModel.downloadAiModelPack() },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(Icons.Rounded.CloudDownload, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    if (modelState.downloadedBytes > 0L) "继续下载 SigLIP 2 模型包" else "一键下载 SigLIP 2 深度模型包",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 1.8 User Custom Smart Tag Dictionary Card
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            "自定义 AI 关注标签词典",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            "添加您关心的主题词（如“演唱会/海边/猫/二次元/滑雪”），深度索引时将自动匹配并生成候选标签。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textSecondary,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = customTagDraft,
+                                onValueChange = { customTagDraft = it },
+                                placeholder = { Text("输入中/英文标签词...", fontSize = 13.sp) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Button(
+                                onClick = {
+                                    if (customTagDraft.isNotBlank()) {
+                                        viewModel.addCustomAiTag(customTagDraft)
+                                        customTagDraft = ""
+                                    }
+                                },
+                                enabled = customTagDraft.isNotBlank(),
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
+                                Text("添加", fontSize = 12.sp)
+                            }
+                        }
+                        if (settings.customAiTags.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                settings.customAiTags.forEach { ct ->
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = colors.cardInnerSurface,
+                                        border = BorderStroke(1.dp, colors.cardBorder),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Text("#$ct", fontSize = 12.sp)
+                                            Icon(
+                                                Icons.Rounded.Close,
+                                                contentDescription = "删除自定义标签",
+                                                modifier = Modifier
+                                                    .size(15.dp)
+                                                    .clickable { viewModel.removeCustomAiTag(ct) },
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -376,6 +596,19 @@ fun LocalAiCenterScreen(
                 viewModel.clearAiIndex()
             },
             onDismiss = { showClearConfirm = false },
+        )
+    }
+
+    if (showUninstallModelConfirm) {
+        DestructiveConfirmDialog(
+            title = "卸载 SigLIP 2 模型包？",
+            message = "将删除本地离线模型文件并释放约 ${formatFileSize(modelState.downloadedBytes)} 存储空间。\n\n卸载后仍可继续使用内置轻量视觉特征引擎，随时可重新下载。",
+            confirmLabel = "确认卸载",
+            onConfirm = {
+                showUninstallModelConfirm = false
+                viewModel.removeAiModelPack()
+            },
+            onDismiss = { showUninstallModelConfirm = false },
         )
     }
 }

@@ -35,11 +35,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
+import java.util.Locale
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -91,6 +96,7 @@ fun DuplicateCleanerScreen(
         )
     }
     var showConfirmDialog by remember { mutableStateOf(false) }
+    var groupPendingCompare by remember { mutableStateOf<SimilarMediaGroup?>(null) }
 
     LaunchedEffect(Unit) {
         if (groups.isEmpty() && !isScanning) {
@@ -259,10 +265,37 @@ fun DuplicateCleanerScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     item {
-                        SecurityNoticeBanner(
-                            text = "已发现 ${groups.size} 组相似媒体。系统优先推荐保留「已加密、分辨率更高、码率更佳」的版本，绝不自动删除，请核对后清理。",
-                            isWarning = false,
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SecurityNoticeBanner(
+                                text = "已发现 ${groups.size} 组相似媒体。系统优先推荐保留「已加密、分辨率更高、码率更佳」的版本，绝不自动删除，请核对后清理。",
+                                isWarning = false,
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        selectedForClean = groups
+                                            .flatMap { g -> g.candidates.filter { !it.isRecommendedKeep }.map { it.item.key } }
+                                            .toSet()
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("全选建议清理项", fontSize = 12.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = { selectedForClean = emptySet() },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("取消全部勾选", fontSize = 12.sp)
+                                }
+                            }
+                        }
                     }
 
                     items(groups, key = { it.groupId }) { group ->
@@ -279,6 +312,7 @@ fun DuplicateCleanerScreen(
                                 }
                             },
                             onPreviewItem = onOpenItem,
+                            onSideBySideCompare = { groupPendingCompare = group },
                         )
                     }
                 }
@@ -300,6 +334,137 @@ fun DuplicateCleanerScreen(
             onDismiss = { showConfirmDialog = false },
         )
     }
+
+    val compareGroup = groupPendingCompare
+    if (compareGroup != null) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { groupPendingCompare = null },
+            sheetState = sheetState,
+            containerColor = colors.cardSurface,
+            contentColor = colors.textPrimary,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("并排画质与参数对比", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "平均汉明距离 ${String.format(Locale.US, "%.1f", compareGroup.averageDistance)} · 点击封面可进入播放器核验画面",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    compareGroup.candidates.take(2).forEach { cand ->
+                        val item = cand.item
+                        val model: Any? = remember(item.key, item.vaultEntity?.thumbVersion) {
+                            val v = item.vaultEntity
+                            val s = item.sealFile
+                            when {
+                                v != null -> {
+                                    val tf = thumbFileFor(v.id)
+                                    if (tf.exists()) VaultEncryptedImage(tf, versionKey = v.thumbVersion.toLong() * 31L + tf.lastModified()) else null
+                                }
+                                s != null -> LocalVideoThumbnail(s.file, s.lastModified)
+                                else -> null
+                            }
+                        }
+                        val isMarkedClean = item.key in selectedForClean
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp),
+                            color = colors.cardInnerSurface,
+                            border = BorderStroke(
+                                1.5.dp,
+                                if (cand.isRecommendedKeep) colors.success else colors.cardBorder,
+                            ),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(16f / 10f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(colors.thumbnailPlaceholder)
+                                        .clickable {
+                                            groupPendingCompare = null
+                                            onOpenItem(item)
+                                        },
+                                ) {
+                                    if (model != null) {
+                                        AsyncImage(
+                                            model = model,
+                                            imageLoader = imageLoader,
+                                            contentDescription = item.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = if (cand.isRecommendedKeep) "★ 推荐保留" else "相似副本",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (cand.isRecommendedKeep) colors.success else colors.warning,
+                                )
+                                Text(
+                                    text = item.title,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = buildString {
+                                        if (cand.width > 0 && cand.height > 0) append("${cand.width}×${cand.height}\n")
+                                        append("体积：${formatFileSize(item.sizeBytes)}\n")
+                                        val mbps = estimateBitrateMbps(item.sizeBytes, item.durationMs)
+                                        if (mbps != null) append("码率：${String.format(Locale.US, "%.1f", mbps)} Mbps\n")
+                                        append("来源：${if (item.isEncryptedVault) "加密保险箱" else "本地明文"}")
+                                    },
+                                    fontSize = 11.sp,
+                                    color = colors.textSecondary,
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            selectedForClean = if (isMarkedClean) {
+                                                selectedForClean - item.key
+                                            } else {
+                                                selectedForClean + item.key
+                                            }
+                                        },
+                                ) {
+                                    Checkbox(
+                                        checked = isMarkedClean,
+                                        onCheckedChange = {
+                                            selectedForClean = if (isMarkedClean) {
+                                                selectedForClean - item.key
+                                            } else {
+                                                selectedForClean + item.key
+                                            }
+                                        },
+                                    )
+                                    Text(if (isMarkedClean) "勾选清理" else "保留此版", fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
 }
 
 @Composable
@@ -310,6 +475,7 @@ private fun DuplicateGroupCard(
     thumbFileFor: (String) -> File,
     onToggleSelect: (String) -> Unit,
     onPreviewItem: (UnifiedLibraryItem) -> Unit,
+    onSideBySideCompare: () -> Unit = {},
 ) {
     val colors = VaultTheme.colors
     Surface(
@@ -332,12 +498,23 @@ private fun DuplicateGroupCard(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                 )
-                Text(
-                    text = "可省 ${formatFileSize(group.reclaimableBytes)}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.warning,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "可省 ${formatFileSize(group.reclaimableBytes)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.warning,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    TextButton(
+                        onClick = onSideBySideCompare,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Text("并排对比", fontSize = 12.sp)
+                    }
+                }
             }
 
             group.candidates.forEach { candidate ->
@@ -425,6 +602,8 @@ private fun DuplicateCandidateRow(
                 )
                 val specs = buildList {
                     if (candidate.width > 0 && candidate.height > 0) add("${candidate.width}×${candidate.height}")
+                    val mbps = estimateBitrateMbps(item.sizeBytes, item.durationMs)
+                    if (mbps != null) add("${String.format(Locale.US, "%.1f", mbps)} Mbps")
                     if (item.durationMs > 0L) add(formatDuration(item.durationMs))
                     add(formatFileSize(item.sizeBytes))
                 }.joinToString(" · ")
@@ -439,4 +618,11 @@ private fun DuplicateCandidateRow(
             Checkbox(checked = checked, onCheckedChange = { onToggle() })
         }
     }
+}
+
+private fun estimateBitrateMbps(sizeBytes: Long, durationMs: Long): Float? {
+    if (sizeBytes <= 0L || durationMs < 1_000L) return null
+    val bits = sizeBytes.toDouble() * 8.0
+    val seconds = durationMs.toDouble() / 1000.0
+    return (bits / seconds / 1_000_000.0).toFloat()
 }

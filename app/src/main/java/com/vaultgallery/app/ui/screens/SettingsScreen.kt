@@ -125,6 +125,7 @@ fun SettingsScreen(
     onSetThemeMode: (ThemeMode) -> Unit,
     onToggleOledPureBlack: (Boolean) -> Unit = {},
     onToggleSwipeActions: (Boolean) -> Unit = {},
+    onToggleLivePreview: (Boolean) -> Unit = {},
     onToggleFeedOneHanded: (Boolean) -> Unit = {},
     onRefreshCacheSize: () -> Unit,
     onConnectOrSyncDrive: () -> Unit,
@@ -339,6 +340,13 @@ fun SettingsScreen(
                         subtitle = "在 1 列宽屏列表右滑快速喜欢、左滑一键入库或移入回收站",
                         checked = settings.swipeActionsEnabled,
                         onCheckedChange = onToggleSwipeActions,
+                    )
+                    SettingToggleRow(
+                        icon = Icons.Default.FastForward,
+                        title = "视频静默动态预览",
+                        subtitle = "长按选中视频后可无声预览多帧画面（仅本地文件，零明文落盘）",
+                        checked = settings.livePreviewEnabled,
+                        onCheckedChange = onToggleLivePreview,
                     )
                     SettingToggleRow(
                         icon = Icons.Default.TouchApp,

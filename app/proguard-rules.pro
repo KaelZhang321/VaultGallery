@@ -37,3 +37,7 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+
+# Keep ONNX Runtime Android JNI & Java bindings for offline SigLIP 2 inference
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**

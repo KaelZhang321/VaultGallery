@@ -10,6 +10,7 @@ import com.vaultgallery.app.ai.AiIndexProgressState
 import com.vaultgallery.app.ai.AiModelPackState
 import com.vaultgallery.app.ai.AiSemanticSearchHit
 import com.vaultgallery.app.ai.DedupSensitivity
+import com.vaultgallery.app.ai.LocalAiIndexWorker
 import com.vaultgallery.app.ai.PerceptualHashEngine
 import com.vaultgallery.app.ai.SimilarMediaGroup
 import com.vaultgallery.app.cloud.BackupVerificationReport
@@ -412,6 +413,8 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
     private val _pendingFeedStartKey = MutableStateFlow<String?>(null)
     val pendingFeedStartKey: StateFlow<String?> = _pendingFeedStartKey.asStateFlow()
 
+    private val _customFeedKeys = MutableStateFlow<List<String>?>(null)
+
     val allUnifiedLibraryItems: StateFlow<List<UnifiedLibraryItem>> = combine(
         allMedia,
         sealScanResult,
@@ -574,7 +577,13 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
         allUnifiedVideos,
         _feedSourceFilter,
         vaultMode,
-    ) { allVids, sourceFilter, mode ->
+        _customFeedKeys,
+    ) { allVids, sourceFilter, mode, customKeys ->
+        if (!customKeys.isNullOrEmpty() && mode == VaultMode.REAL) {
+            val map = allVids.associateBy { it.key }
+            val matched = customKeys.mapNotNull { map[it] }
+            if (matched.isNotEmpty()) return@combine matched
+        }
         val effectiveFilter = if (mode == VaultMode.DECOY && sourceFilter == FeedSourceFilter.SEAL) {
             FeedSourceFilter.ALL
         } else {
@@ -629,6 +638,7 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
                     drainPendingBackgroundDownloadsIntoVault()
                     refreshSealFolder()
                     refreshSealTmpJunk()
+                    LocalAiIndexWorker.enqueueIfAllowed(container.appContext, settings.value.aiIndexOnlyCharging)
                 } else if (gate == VaultGateState.UNLOCKED && mode == VaultMode.DECOY) {
                     launch(Dispatchers.IO) { container.repository.purgeExpiredTrash(30) }
                     metadataIndexJob?.cancel()
@@ -1328,7 +1338,14 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
     }
 
     fun setFeedSourceFilter(source: FeedSourceFilter) {
+        _customFeedKeys.value = null
         _feedSourceFilter.value = source
+    }
+
+    fun openSimilarKeysInFeed(keys: List<String>) {
+        if (keys.isEmpty()) return
+        _customFeedKeys.value = keys
+        _pendingFeedStartKey.value = keys.first()
     }
 
     fun setFeedShuffleMode(shuffle: Boolean) {
@@ -2092,17 +2109,62 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
         }
     }
 
-    // --- Offline Local AI Indexing, Smart Tags & Visual Semantic Search ---
+    // --- Offline Local AI Indexing, SigLIP 2 Model Pack, Smart Tags & Visual Semantic Search ---
 
-    fun startLocalAiIndexing(ignoreChargingConstraint: Boolean = false) {
+    fun setAiModelMirror(mirror: String) {
+        viewModelScope.launch { container.preferences.setAiModelMirror(mirror) }
+    }
+
+    fun addCustomAiTag(tag: String) {
+        viewModelScope.launch {
+            container.preferences.addCustomAiTag(tag)
+            _events.emit(VaultUiEvent.ShowMessage("已添加自定义智能标签「${tag.trim().removePrefix("#")}」"))
+        }
+    }
+
+    fun removeCustomAiTag(tag: String) {
+        viewModelScope.launch { container.preferences.removeCustomAiTag(tag) }
+    }
+
+    fun downloadAiModelPack() {
+        if (vaultMode.value == VaultMode.DECOY) return
+        viewModelScope.launch {
+            val res = container.localAiEngine.downloadNeuralModelPack(settings.value.aiModelMirror)
+            res.onSuccess {
+                _events.emit(VaultUiEvent.ShowMessage("SigLIP 2 多语言模型包下载并校验通过！点击「升级深度索引」即可生效"))
+            }.onFailure { err ->
+                if (err !is kotlinx.coroutines.CancellationException) {
+                    _events.emit(VaultUiEvent.ShowMessage("模型下载失败：${err.localizedMessage ?: "请检查网络或切换镜像源"}"))
+                }
+            }
+        }
+    }
+
+    fun cancelAiModelDownload() {
+        container.localAiEngine.cancelNeuralModelDownload()
+    }
+
+    fun removeAiModelPack() {
+        viewModelScope.launch {
+            container.localAiEngine.removeModelPack()
+            _events.emit(VaultUiEvent.ShowMessage("已卸载 SigLIP 2 模型包并释放空间"))
+        }
+    }
+
+    fun startLocalAiIndexing(
+        ignoreChargingConstraint: Boolean = false,
+        forceRebuildForUpgrade: Boolean = false,
+    ) {
         if (vaultMode.value == VaultMode.DECOY) return
         viewModelScope.launch {
             val added = container.localAiEngine.indexMediaLibrary(
                 items = allUnifiedLibraryItems.value,
                 session = container.session,
                 encryptedFileFor = { id -> container.repository.getEncryptedMediaFile(id) },
+                customTags = settings.value.customAiTags,
                 respectBatteryGuard = !ignoreChargingConstraint,
                 requireCharging = !ignoreChargingConstraint && settings.value.aiIndexOnlyCharging,
+                forceRebuildForUpgrade = forceRebuildForUpgrade,
             )
             if (added > 0) {
                 _events.emit(VaultUiEvent.ShowMessage("本地 AI 已完成 $added 项离线视觉特征与智能标签分析"))

@@ -15,6 +15,8 @@ It relies on the following open-source libraries and projects, whose respective 
 | **yt-dlp** (`app/src/main/res/raw/ytdlp`) | The Unlicense (Public Domain) | Bundled `yt-dlp` zipapp (including upstream Douyin extractor & short-link fix) invoked via `youtubedl-android` |
 | **FFmpeg** | GPL / LGPL | Audio/video stream muxing (invoked via `youtubedl-android:ffmpeg`) |
 | **aria2** | GPL-2.0-or-later (with OpenSSL exception) | Multi-connection HTTP/HTTPS accelerated downloader (invoked via `youtubedl-android:aria2c`) |
+| **ONNX Runtime** (`com.microsoft.onnxruntime:onnxruntime-android`) | MIT | On-device offline neural inference runtime for optional SigLIP 2 vision-language model pack |
+| **Google SigLIP 2** (`onnx-community/siglip2-base-patch16-224-ONNX`) | Apache-2.0 | Optional user-downloaded multilingual offline vision-language weights (never bundled in APK; zero cloud upload) |
 | **JUnit 4** | Eclipse Public License 1.0 | Unit testing |
 
 ## Trademark Notice
