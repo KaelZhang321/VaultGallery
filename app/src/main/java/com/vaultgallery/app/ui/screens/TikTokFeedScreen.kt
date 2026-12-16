@@ -6,7 +6,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.media.AudioManager
+import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.util.Log
 import android.view.LayoutInflater
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
@@ -17,9 +19,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,8 +72,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -92,13 +94,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -114,12 +119,18 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
+import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
@@ -131,6 +142,7 @@ import com.vaultgallery.app.data.VaultSettingsState
 import com.vaultgallery.app.media.LocalVideoThumbnail
 import com.vaultgallery.app.media.VaultEncryptedDataSource
 import com.vaultgallery.app.media.VaultEncryptedImage
+import com.vaultgallery.app.media.VaultEncryptedMediaDataSource
 import com.vaultgallery.app.media.VaultRemoteRangeDataSource
 import com.vaultgallery.app.media.VideoSpritePreviewManager
 import com.vaultgallery.app.ui.FeedSourceFilter
@@ -139,8 +151,10 @@ import com.vaultgallery.app.ui.player.VideoPlaybackSource
 import com.vaultgallery.app.ui.theme.RoseDanger
 import com.vaultgallery.app.ui.theme.SkyAccent
 import com.vaultgallery.app.ui.theme.VaultTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.random.Random
 
@@ -202,22 +216,58 @@ fun TikTokFeedScreen(
         }
     }
 
-    // Single reusable ExoPlayer instance across the entire TikTok feed (zero teardown lag!)
-    val sharedPlayer = remember(context) {
-        val renderersFactory = DefaultRenderersFactory(context)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
-            .setEnableDecoderFallback(true)
-        val audioAttrs = AudioAttributes.Builder()
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    }
+    val mediaAudioAttrs = remember {
+        AudioAttributes.Builder()
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .setUsage(C.USAGE_MEDIA)
             .build()
-        ExoPlayer.Builder(context, renderersFactory)
-            .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ true)
-            .setHandleAudioBecomingNoisy(true)
-            .build()
     }
 
-    // Reusable DataSource factories (no per-swipe allocations)
+    // Single reusable ExoPlayer instance across the entire TikTok feed (zero teardown lag!)
+    val sharedPlayer = remember(context) {
+        val renderersFactory = DefaultRenderersFactory(context)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+            .setEnableDecoderFallback(true)
+        val trackSelector = DefaultTrackSelector(context).apply {
+            parameters = buildUponParameters()
+                .setAudioOffloadPreferences(
+                    TrackSelectionParameters.AudioOffloadPreferences.Builder()
+                        .setAudioOffloadMode(TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED)
+                        .build()
+                )
+                .build()
+        }
+        ExoPlayer.Builder(context, renderersFactory)
+            .setTrackSelector(trackSelector)
+            .setAudioAttributes(mediaAudioAttrs, /* handleAudioFocus = */ true)
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+            .apply {
+                volume = 1f
+            }
+    }
+
+    // Attach Media3 MediaSession so Android 15 audio routing, Bluetooth, and AudioFocus behave identically to Cinema player
+    DisposableEffect(sharedPlayer) {
+        val mediaSession = runCatching {
+            MediaSession.Builder(context, sharedPlayer)
+                .setId("vault_feed_${System.identityHashCode(sharedPlayer)}")
+                .build()
+        }.getOrNull()
+        onDispose {
+            runCatching { mediaSession?.release() }
+        }
+    }
+
+    // Reusable DataSource & Extractors factories (CBR seeking enabled so unindexed/fragmented streams are seekable!)
+    val extractorsFactory = remember {
+        DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+            .setConstantBitrateSeekingAlwaysEnabled(true)
+    }
     val localEncFactory = remember(container) { VaultEncryptedDataSource.Factory(container.session) }
     val cloudEncFactory = remember(container) {
         VaultRemoteRangeDataSource.Factory(
@@ -238,20 +288,34 @@ fun TikTokFeedScreen(
     var playbackError by remember { mutableStateOf<String?>(null) }
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
+    var isCurrentSeekable by remember { mutableStateOf(true) }
+    var hasAudioTrack by remember { mutableStateOf(true) }
+    var isScrubbingActive by remember { mutableStateOf(false) }
+    var lastSeekAtMs by remember { mutableLongStateOf(0L) }
     var onVideoEndedCallback by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     val latestAutoScroll by rememberUpdatedState(autoScrollNext)
     val latestOnVideoEnded by rememberUpdatedState(onVideoEndedCallback)
+    val latestIsMuted by rememberUpdatedState(isMuted)
 
     // Lifecycle pause/resume + player release + headphone unplug guard
     val lifecycleOwner = LocalLifecycleOwner.current
     var isResumed by remember { mutableStateOf(true) }
 
     DisposableEffect(sharedPlayer, context, lifecycleOwner) {
+        fun syncPlayerDurationAndSeekable() {
+            val d = sharedPlayer.duration
+            if (d != C.TIME_UNSET && d > 0L) {
+                durationMs = d
+            }
+            isCurrentSeekable = sharedPlayer.isCurrentMediaItemSeekable || durationMs > 0L
+        }
+
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() {
                 renderedKey = loadedVideoKey
                 isBuffering = false
+                syncPlayerDurationAndSeekable()
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -260,11 +324,40 @@ fun TikTokFeedScreen(
                 }
             }
 
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                syncPlayerDurationAndSeekable()
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                syncPlayerDurationAndSeekable()
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                hasAudioTrack = audioGroups.isNotEmpty()
+                if (audioGroups.isNotEmpty() && audioGroups.none { it.isSelected }) {
+                    Log.w("TikTokFeed", "Audio track present but not selected; codecs may be unsupported")
+                }
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
-                if (sharedPlayer.duration > 0L) durationMs = sharedPlayer.duration
+                syncPlayerDurationAndSeekable()
+                if (playbackState == Player.STATE_READY) {
+                    // Re-assert volume once AudioTrack is ready (guards against stale AudioSink after switch)
+                    val targetVol = if (latestIsMuted) 0f else 1f
+                    if (sharedPlayer.volume != targetVol) {
+                        sharedPlayer.volume = targetVol
+                    }
+                }
                 if (playbackState == Player.STATE_ENDED && latestAutoScroll) {
                     latestOnVideoEnded?.invoke()
+                }
+            }
+
+            override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+                if (playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                    Log.w("TikTokFeed", "Playback suppressed reason=$playbackSuppressionReason")
                 }
             }
 
@@ -291,6 +384,9 @@ fun TikTokFeedScreen(
                 Lifecycle.Event.ON_RESUME -> {
                     isResumed = true
                     if (!isPausedByUser && loadedVideoKey != null) {
+                        // Re-bind audio attributes & volume so focus is cleanly re-acquired after returning from Cinema player
+                        sharedPlayer.setAudioAttributes(mediaAudioAttrs, /* handleAudioFocus = */ true)
+                        sharedPlayer.volume = if (latestIsMuted) 0f else 1f
                         sharedPlayer.play()
                     }
                 }
@@ -332,11 +428,19 @@ fun TikTokFeedScreen(
         }
     }
 
-    // Smooth 200ms progress polling while screen is resumed
+    // Smooth 200ms progress polling while screen is resumed (paused while scrubbing or settling a seek!)
     LaunchedEffect(sharedPlayer, isResumed, loadedVideoKey) {
         while (isResumed) {
-            positionMs = sharedPlayer.currentPosition.coerceAtLeast(0L)
-            if (sharedPlayer.duration > 0L) durationMs = sharedPlayer.duration
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (!isScrubbingActive && now - lastSeekAtMs > 350L) {
+                val cur = sharedPlayer.currentPosition
+                if (cur >= 0L) positionMs = cur
+            }
+            val dur = sharedPlayer.duration
+            if (dur != C.TIME_UNSET && dur > 0L) {
+                durationMs = dur
+                isCurrentSeekable = sharedPlayer.isCurrentMediaItemSeekable || dur > 0L
+            }
             delay(200L)
         }
     }
@@ -399,7 +503,11 @@ fun TikTokFeedScreen(
                 LaunchedEffect(activeKey, isResumed) {
                     val target = activeItem ?: return@LaunchedEffect
                     if (loadedVideoKey == target.key) {
-                        if (isResumed && !isPausedByUser) sharedPlayer.play()
+                        if (isResumed && !isPausedByUser) {
+                            sharedPlayer.setAudioAttributes(mediaAudioAttrs, /* handleAudioFocus = */ true)
+                            sharedPlayer.volume = if (latestIsMuted) 0f else 1f
+                            sharedPlayer.play()
+                        }
                         return@LaunchedEffect
                     }
 
@@ -409,36 +517,53 @@ fun TikTokFeedScreen(
                     currentVideoSize = VideoSize.UNKNOWN
                     playbackError = null
                     isPausedByUser = false
+                    hasAudioTrack = true
+                    isCurrentSeekable = true
+                    isScrubbingActive = false
                     positionMs = 0L
                     durationMs = target.durationMs
 
                     if (source == null) {
                         sharedPlayer.stop()
+                        sharedPlayer.clearMediaItems()
                         playbackError = "视频文件不存在或未同步"
                         return@LaunchedEffect
                     }
 
                     val mediaSource = when (source) {
                         is VideoPlaybackSource.LocalEncrypted ->
-                            ProgressiveMediaSource.Factory(localEncFactory)
+                            ProgressiveMediaSource.Factory(localEncFactory, extractorsFactory)
                                 .createMediaSource(MediaItem.fromUri(Uri.fromFile(source.file)))
                         is VideoPlaybackSource.CloudEncryptedStream ->
-                            ProgressiveMediaSource.Factory(cloudEncFactory)
+                            ProgressiveMediaSource.Factory(cloudEncFactory, extractorsFactory)
                                 .createMediaSource(
                                     MediaItem.fromUri(
                                         VaultRemoteRangeDataSource.buildCloudUri(source.mediaId, source.driveFileId)
                                     )
                                 )
                         is VideoPlaybackSource.LocalPlainFile ->
-                            ProgressiveMediaSource.Factory(plainFactory)
+                            ProgressiveMediaSource.Factory(plainFactory, extractorsFactory)
                                 .createMediaSource(MediaItem.fromUri(Uri.fromFile(source.file)))
                     }
 
                     isBuffering = true
+                    // Stop & clear previous pipeline so DefaultAudioSink / AudioTrack resets cleanly across codecs & sample rates
+                    sharedPlayer.stop()
+                    sharedPlayer.clearMediaItems()
+                    sharedPlayer.setAudioAttributes(mediaAudioAttrs, /* handleAudioFocus = */ true)
+                    sharedPlayer.volume = if (latestIsMuted) 0f else 1f
                     sharedPlayer.setMediaSource(mediaSource, /* resetPosition = */ true)
                     sharedPlayer.prepare()
                     sharedPlayer.setPlaybackSpeed(baseSpeed)
                     sharedPlayer.playWhenReady = isResumed
+
+                    // Fallback duration probe when container metadata hasn't been cached yet
+                    if (target.durationMs <= 0L) {
+                        val probedMs = probeFallbackDurationMs(source, container)
+                        if (probedMs > 0L && loadedVideoKey == target.key && durationMs <= 0L) {
+                            durationMs = probedMs
+                        }
+                    }
                 }
 
                 VerticalPager(
@@ -467,6 +592,8 @@ fun TikTokFeedScreen(
                         playbackError = if (isActivePage) playbackError else null,
                         positionMs = if (isActivePage) positionMs else 0L,
                         durationMs = if (isActivePage && durationMs > 0L) durationMs else item.durationMs,
+                        isSeekable = if (isActivePage) isCurrentSeekable else true,
+                        hasAudioTrack = if (isActivePage) hasAudioTrack else true,
                         isMuted = isMuted,
                         shuffleMode = shuffleMode,
                         fillScreen = fillScreen,
@@ -480,18 +607,39 @@ fun TikTokFeedScreen(
                                 sharedPlayer.pause()
                                 isPausedByUser = true
                             } else {
+                                sharedPlayer.setAudioAttributes(mediaAudioAttrs, /* handleAudioFocus = */ true)
+                                sharedPlayer.volume = if (latestIsMuted) 0f else 1f
                                 sharedPlayer.play()
                                 isPausedByUser = false
                             }
                         },
+                        onScrubbingChange = { active ->
+                            isScrubbingActive = active
+                        },
                         onSeekTo = { targetMs ->
-                            sharedPlayer.seekTo(targetMs)
-                            positionMs = targetMs
+                            val safeDur = if (durationMs > 0L) durationMs else item.durationMs
+                            val clamped = if (safeDur > 0L) targetMs.coerceIn(0L, safeDur) else targetMs.coerceAtLeast(0L)
+                            lastSeekAtMs = android.os.SystemClock.elapsedRealtime()
+                            positionMs = clamped
+                            sharedPlayer.seekTo(clamped)
                         },
                         onTempSpeedChange = { speed ->
                             sharedPlayer.setPlaybackSpeed(speed)
                         },
-                        onToggleMute = { isMuted = !isMuted },
+                        onToggleMute = {
+                            val nextMuted = !isMuted
+                            isMuted = nextMuted
+                            sharedPlayer.volume = if (nextMuted) 0f else 1f
+                            if (!nextMuted && audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) {
+                                runCatching {
+                                    audioManager.adjustStreamVolume(
+                                        AudioManager.STREAM_MUSIC,
+                                        AudioManager.ADJUST_RAISE,
+                                        AudioManager.FLAG_SHOW_UI,
+                                    )
+                                }
+                            }
+                        },
                         onToggleFavorite = { onToggleFavorite(item) },
                         onEnsureFavorite = { if (!item.isFavorite) onToggleFavorite(item) },
                         onToggleShuffle = {
@@ -658,6 +806,8 @@ private fun TikTokVideoPage(
     playbackError: String?,
     positionMs: Long,
     durationMs: Long,
+    isSeekable: Boolean,
+    hasAudioTrack: Boolean,
     isMuted: Boolean,
     shuffleMode: Boolean,
     fillScreen: Boolean,
@@ -667,6 +817,7 @@ private fun TikTokVideoPage(
     container: AppContainer,
     onToggleImmersive: () -> Unit,
     onTogglePause: () -> Unit,
+    onScrubbingChange: (Boolean) -> Unit,
     onSeekTo: (Long) -> Unit,
     onTempSpeedChange: (Float) -> Unit,
     onToggleMute: () -> Unit,
@@ -1025,7 +1176,7 @@ private fun TikTokVideoPage(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
-                .padding(end = 10.dp, bottom = 112.dp),
+                .padding(end = 10.dp, bottom = 124.dp),
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1090,7 +1241,7 @@ private fun TikTokVideoPage(
             }
         }
 
-        // Bottom-left metadata + play/pause + seek slider (hidden when immersive clean screen)
+        // Bottom-left metadata + play/pause + rock-solid TikTok scrub bar (fixed layout so drag NEVER jumps!)
         AnimatedVisibility(
             visible = !isImmersiveHidden || isDraggingSlider,
             enter = fadeIn(tween(150)),
@@ -1099,10 +1250,16 @@ private fun TikTokVideoPage(
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(start = 12.dp, end = if (isDraggingSlider) 14.dp else 72.dp, bottom = 84.dp),
+                .padding(start = 12.dp, end = 12.dp, bottom = 82.dp),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                if (!isDraggingSlider) {
+                // Keep metadata space stable with alpha fade so scrub bar NEVER shifts position or width during drag
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 60.dp)
+                        .alpha(if (isDraggingSlider) 0f else 1f),
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1128,6 +1285,14 @@ private fun TikTokVideoPage(
                             color = Color.White.copy(alpha = 0.72f),
                             fontSize = 11.sp,
                         )
+                        if (isFrameReady && !hasAudioTrack) {
+                            Text(
+                                text = "无音轨",
+                                color = RoseDanger.copy(alpha = 0.9f),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
                         if (abs(baseSpeed - 1.0f) >= 0.05f) {
                             Text(
                                 text = "${baseSpeed}x",
@@ -1149,14 +1314,15 @@ private fun TikTokVideoPage(
                         overflow = TextOverflow.Ellipsis,
                     )
 
-                    Spacer(modifier = Modifier.height(3.dp))
+                    Spacer(modifier = Modifier.height(2.dp))
                 }
 
                 val effectiveDuration = durationMs.coerceAtLeast(1L)
+                val canScrub = isActivePage && durationMs > 0L && isSeekable
                 val sliderValue = if (isDraggingSlider) {
                     dragSliderFraction
                 } else {
-                    (positionMs.toFloat() / effectiveDuration.toFloat()).coerceIn(0f, 1f)
+                    if (durationMs > 0L) (positionMs.toFloat() / effectiveDuration.toFloat()).coerceIn(0f, 1f) else 0f
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1165,7 +1331,7 @@ private fun TikTokVideoPage(
                     // Dedicated Pause / Play button (single tap anywhere else toggles immersive clean screen!)
                     Box(
                         modifier = Modifier
-                            .size(30.dp)
+                            .size(32.dp)
                             .clip(CircleShape)
                             .background(Color.White.copy(alpha = 0.14f))
                             .clickable(onClick = onTogglePause),
@@ -1178,32 +1344,40 @@ private fun TikTokVideoPage(
                             modifier = Modifier.size(18.dp),
                         )
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Slider(
-                        value = sliderValue,
-                        onValueChange = { frac ->
+                    Spacer(modifier = Modifier.width(8.dp))
+                    TikTokScrubBar(
+                        fraction = sliderValue,
+                        enabled = canScrub,
+                        isDragging = isDraggingSlider,
+                        onDragStart = { frac ->
                             isDraggingSlider = true
                             dragSliderFraction = frac
+                            onScrubbingChange(true)
                         },
-                        onValueChangeFinished = {
-                            val targetMs = (dragSliderFraction * effectiveDuration).toLong()
-                            onSeekTo(targetMs)
+                        onDragUpdate = { frac ->
+                            dragSliderFraction = frac
+                        },
+                        onDragEnd = { frac ->
+                            val targetMs = computeSeekTargetMs(frac, durationMs)
                             isDraggingSlider = false
+                            onScrubbingChange(false)
+                            if (durationMs > 0L) {
+                                onSeekTo(targetMs)
+                            }
                         },
-                        colors = SliderDefaults.colors(
-                            thumbColor = SkyAccent,
-                            activeTrackColor = SkyAccent,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.26f),
-                        ),
+                        onDragCancel = {
+                            isDraggingSlider = false
+                            onScrubbingChange(false)
+                        },
                         modifier = Modifier
                             .weight(1f)
-                            .height(26.dp),
+                            .height(40.dp),
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    val shownPos = if (isDraggingSlider) (dragSliderFraction * effectiveDuration).toLong() else positionMs
+                    Spacer(modifier = Modifier.width(8.dp))
+                    val shownPos = if (isDraggingSlider) computeSeekTargetMs(dragSliderFraction, durationMs) else positionMs
                     Text(
                         text = "${formatDuration(shownPos)} / ${formatDuration(durationMs)}",
-                        color = Color.White.copy(alpha = 0.78f),
+                        color = Color.White.copy(alpha = 0.82f),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Medium,
                     )
@@ -1227,6 +1401,139 @@ private fun resolvePlaybackSource(item: UnifiedVideoItem, container: AppContaine
         }
         seal != null && seal.file.exists() -> VideoPlaybackSource.LocalPlainFile(seal.file)
         else -> null
+    }
+}
+
+internal fun computeSeekTargetMs(fraction: Float, durationMs: Long): Long {
+    if (durationMs <= 0L) return 0L
+    return (fraction.coerceIn(0f, 1f) * durationMs.toDouble()).toLong().coerceIn(0L, durationMs)
+}
+
+private suspend fun probeFallbackDurationMs(
+    source: VideoPlaybackSource,
+    container: AppContainer,
+): Long = withContext(Dispatchers.IO) {
+    val retriever = MediaMetadataRetriever()
+    try {
+        when (source) {
+            is VideoPlaybackSource.LocalPlainFile -> retriever.setDataSource(source.file.absolutePath)
+            is VideoPlaybackSource.LocalEncrypted -> {
+                val ds = VaultEncryptedMediaDataSource(source.file, container.session)
+                retriever.setDataSource(ds)
+            }
+            is VideoPlaybackSource.CloudEncryptedStream -> return@withContext 0L
+        }
+        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+    } catch (_: Throwable) {
+        0L
+    } finally {
+        runCatching { retriever.release() }
+    }
+}
+
+/**
+ * Dedicated full-height (40dp touch target) TikTok-style scrub bar.
+ * Consumes horizontal drag and tap gestures cleanly inside a `VerticalPager` without
+ * layout jumps or cancellation stuck states.
+ */
+@Composable
+private fun TikTokScrubBar(
+    fraction: Float,
+    enabled: Boolean,
+    isDragging: Boolean,
+    onDragStart: (Float) -> Unit,
+    onDragUpdate: (Float) -> Unit,
+    onDragEnd: (Float) -> Unit,
+    onDragCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var widthPx by remember { mutableIntStateOf(1) }
+    val latestEnabled by rememberUpdatedState(enabled)
+    val latestOnDragStart by rememberUpdatedState(onDragStart)
+    val latestOnDragUpdate by rememberUpdatedState(onDragUpdate)
+    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
+    val latestOnDragCancel by rememberUpdatedState(onDragCancel)
+
+    fun xToFraction(x: Float): Float = (x / widthPx.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+
+    Box(
+        modifier = modifier
+            .onSizeChanged { widthPx = it.width.coerceAtLeast(1) }
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    if (!latestEnabled) return@detectTapGestures
+                    val target = xToFraction(offset.x)
+                    latestOnDragEnd(target)
+                }
+            }
+            .pointerInput(Unit) {
+                var dragStarted = false
+                var currentFrac = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { startOffset ->
+                        if (!latestEnabled) {
+                            dragStarted = false
+                            return@detectHorizontalDragGestures
+                        }
+                        dragStarted = true
+                        currentFrac = xToFraction(startOffset.x)
+                        latestOnDragStart(currentFrac)
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        if (!dragStarted) return@detectHorizontalDragGestures
+                        change.consume()
+                        currentFrac = xToFraction(change.position.x)
+                        latestOnDragUpdate(currentFrac)
+                    },
+                    onDragEnd = {
+                        if (!dragStarted) return@detectHorizontalDragGestures
+                        dragStarted = false
+                        latestOnDragEnd(currentFrac)
+                    },
+                    onDragCancel = {
+                        if (dragStarted) {
+                            dragStarted = false
+                            latestOnDragCancel()
+                        }
+                    },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(24.dp),
+        ) {
+            val centerY = size.height / 2f
+            val trackHeight = if (isDragging) 5.dp.toPx() else 3.dp.toPx()
+            val clamped = fraction.coerceIn(0f, 1f)
+            val activeX = size.width * clamped
+
+            drawLine(
+                color = Color.White.copy(alpha = if (enabled) 0.28f else 0.14f),
+                start = Offset(0f, centerY),
+                end = Offset(size.width, centerY),
+                strokeWidth = trackHeight,
+                cap = StrokeCap.Round,
+            )
+            if (activeX > 0f) {
+                drawLine(
+                    color = if (enabled) SkyAccent else Color.White.copy(alpha = 0.5f),
+                    start = Offset(0f, centerY),
+                    end = Offset(activeX, centerY),
+                    strokeWidth = trackHeight,
+                    cap = StrokeCap.Round,
+                )
+            }
+            if (enabled) {
+                drawCircle(
+                    color = Color.White,
+                    radius = if (isDragging) 7.5.dp.toPx() else 4.5.dp.toPx(),
+                    center = Offset(activeX, centerY),
+                )
+            }
+        }
     }
 }
 

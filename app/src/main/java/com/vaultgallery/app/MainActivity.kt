@@ -2,6 +2,7 @@ package com.vaultgallery.app
 
 import android.Manifest
 import android.content.Intent
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -139,6 +140,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        volumeControlStream = AudioManager.STREAM_MUSIC
         enableEdgeToEdge()
 
         panicSensorMonitor = PanicLockSensorMonitor(this) {

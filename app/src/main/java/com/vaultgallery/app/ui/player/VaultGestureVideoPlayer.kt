@@ -149,6 +149,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
@@ -160,6 +161,8 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
@@ -331,16 +334,32 @@ fun VaultGestureVideoPlayer(
         val renderersFactory = DefaultRenderersFactory(context)
             .setExtensionRendererMode(extMode)
             .setEnableDecoderFallback(true)
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+            .setConstantBitrateSeekingAlwaysEnabled(true)
+        val trackSelector = DefaultTrackSelector(context).apply {
+            parameters = buildUponParameters()
+                .setAudioOffloadPreferences(
+                    TrackSelectionParameters.AudioOffloadPreferences.Builder()
+                        .setAudioOffloadMode(TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED)
+                        .build()
+                )
+                .build()
+        }
         val audioAttributes = AudioAttributes.Builder()
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .setUsage(C.USAGE_MEDIA)
             .build()
 
         ExoPlayer.Builder(context, renderersFactory)
-            .setMediaSourceFactory(ProgressiveMediaSource.Factory(factory))
+            .setTrackSelector(trackSelector)
+            .setMediaSourceFactory(ProgressiveMediaSource.Factory(factory, extractorsFactory))
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
             .build()
+            .apply {
+                volume = 1f
+            }
     }
 
     // Attach Media3 MediaSession for Bluetooth / wired headphone hardware media controls
@@ -567,7 +586,10 @@ fun VaultGestureVideoPlayer(
                 subtitleFactory = DefaultDataSource.Factory(context),
                 subtitleUri = effectiveSubUri,
             )
-            val mergedSource = DefaultMediaSourceFactory(routingFactory).createMediaSource(mediaItem)
+            val extractorsFactory = DefaultExtractorsFactory()
+                .setConstantBitrateSeekingEnabled(true)
+                .setConstantBitrateSeekingAlwaysEnabled(true)
+            val mergedSource = DefaultMediaSourceFactory(routingFactory, extractorsFactory).createMediaSource(mediaItem)
             player.setMediaSource(mergedSource)
         } else {
             player.setMediaItem(MediaItem.fromUri(uri))
