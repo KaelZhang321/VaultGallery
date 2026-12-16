@@ -126,6 +126,7 @@ data class VaultSettingsState(
     val downloadForceIpv4: Boolean = false,
     val downloadConcurrentFragments: Int = 4,
     val downloadUseArchive: Boolean = false,
+    val downloadSubtitlesEnabled: Boolean = false,
     val downloadCustomArgs: String = "",
     // Appearance, UX v2.2/v3.0 & Panic Lock sensors
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -196,6 +197,7 @@ class VaultPreferences(private val context: Context) {
         val DOWNLOAD_FORCE_IPV4 = booleanPreferencesKey("download_force_ipv4")
         val DOWNLOAD_CONCURRENT_FRAGMENTS = intPreferencesKey("download_concurrent_fragments")
         val DOWNLOAD_USE_ARCHIVE = booleanPreferencesKey("download_use_archive")
+        val DOWNLOAD_SUBTITLES_ENABLED = booleanPreferencesKey("download_subtitles_enabled")
         val DOWNLOAD_CUSTOM_ARGS = stringPreferencesKey("download_custom_args")
         val LOCAL_PLAYBACK_PROGRESS = stringPreferencesKey("local_playback_progress_json")
         val THEME_MODE = stringPreferencesKey("app_theme_mode")
@@ -281,6 +283,7 @@ class VaultPreferences(private val context: Context) {
             downloadForceIpv4 = prefs[Keys.DOWNLOAD_FORCE_IPV4] ?: false,
             downloadConcurrentFragments = prefs[Keys.DOWNLOAD_CONCURRENT_FRAGMENTS] ?: 4,
             downloadUseArchive = prefs[Keys.DOWNLOAD_USE_ARCHIVE] ?: false,
+            downloadSubtitlesEnabled = prefs[Keys.DOWNLOAD_SUBTITLES_ENABLED] ?: false,
             downloadCustomArgs = prefs[Keys.DOWNLOAD_CUSTOM_ARGS] ?: "",
             themeMode = theme,
             oledPureBlack = prefs[Keys.OLED_PURE_BLACK] ?: false,
@@ -538,6 +541,10 @@ class VaultPreferences(private val context: Context) {
 
     suspend fun setDownloadUseArchive(enabled: Boolean) {
         context.vaultDataStore.edit { it[Keys.DOWNLOAD_USE_ARCHIVE] = enabled }
+    }
+
+    suspend fun setDownloadSubtitlesEnabled(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.DOWNLOAD_SUBTITLES_ENABLED] = enabled }
     }
 
     suspend fun setDownloadCustomArgs(args: String) {

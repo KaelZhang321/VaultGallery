@@ -6,8 +6,10 @@ import com.vaultgallery.app.R
 import com.vaultgallery.app.cloud.VaultSyncManager
 import com.vaultgallery.app.crypto.VaultMode
 import com.vaultgallery.app.crypto.VaultSession
+import com.vaultgallery.app.data.BatchTagMode
 import com.vaultgallery.app.data.DownloadTaskDao
 import com.vaultgallery.app.data.DownloadTaskEntity
+import com.vaultgallery.app.data.MediaOrganizeUtils
 import com.vaultgallery.app.data.SealHiddenRepository
 import com.vaultgallery.app.data.VaultMediaRepository
 import com.vaultgallery.app.data.VaultPreferences
@@ -589,6 +591,12 @@ class VaultDownloadManager(
                         val archiveFile = File(context.filesDir, "ytdlp_archive.txt")
                         addOption("--download-archive", archiveFile.absolutePath)
                     }
+                    if (settings.downloadSubtitlesEnabled && task.quality != DownloadQualityPreset.AUDIO_ONLY) {
+                        addOption("--write-subs")
+                        addOption("--write-auto-subs")
+                        addOption("--sub-langs", "zh-Hans,zh-Hant,zh,en.*")
+                        addOption("--convert-subs", "srt")
+                    }
 
                     applyCommonSealNetworkOptions(settings)
 
@@ -719,6 +727,7 @@ class VaultDownloadManager(
                             statusLine = "正在高速加密入库...",
                         )
                     }
+                    val siblingSubtitles = findSiblingSubtitles(outputFile)
                     val importSummary = encryptSemaphore.withPermit {
                         mediaRepository.importLocalFiles(
                             files = listOf(outputFile),
@@ -729,6 +738,26 @@ class VaultDownloadManager(
                     if (importSummary.importedCount > 0 || importSummary.duplicateCount > 0) {
                         encryptedIntoVault = true
                         val importedId = importSummary.importedMediaIds.firstOrNull()
+                        if (importedId != null) {
+                            // Auto-attach source platform tag (#X / #抖音 / #YouTube / #B站 / etc.)
+                            val platformTag = MediaOrganizeUtils.detectSourcePlatformTag(task.url)
+                            if (platformTag != null) {
+                                runCatching {
+                                    val ent = mediaRepository.getById(importedId)
+                                    if (ent != null) {
+                                        val merged = MediaOrganizeUtils.applyTagOperation(ent.tags, platformTag, BatchTagMode.ADD)
+                                        mediaRepository.updateTags(importedId, merged)
+                                    }
+                                }
+                            }
+                            // Auto-encrypt preferred bilingual subtitle sidecar (.srt/.vtt -> encrypted .sub)
+                            val preferredSub = siblingSubtitles.firstOrNull { it.name.contains("zh", ignoreCase = true) }
+                                ?: siblingSubtitles.firstOrNull()
+                            if (preferredSub != null) {
+                                mediaRepository.saveEncryptedSubtitle(importedId, preferredSub)
+                            }
+                        }
+                        siblingSubtitles.forEach { runCatching { it.delete() } }
                         resolvedOutputHandle = importedId?.let { "vault:$it" }
                         syncManager.enqueueAutoBackupIfEnabled()
                     }
@@ -819,6 +848,19 @@ class VaultDownloadManager(
             runCatching { taskTempDir.deleteRecursively() }
             runCatching { externalTempDir?.deleteRecursively() }
         }
+    }
+
+    private fun findSiblingSubtitles(videoFile: File): List<File> {
+        val parent = videoFile.parentFile ?: return emptyList()
+        val stem = videoFile.nameWithoutExtension
+        return parent.listFiles()
+            ?.filter { f ->
+                f.isFile &&
+                    f.name.startsWith(stem) &&
+                    (f.extension.equals("srt", ignoreCase = true) || f.extension.equals("vtt", ignoreCase = true))
+            }
+            ?.sortedByDescending { it.length() }
+            .orEmpty()
     }
 
     private fun YoutubeDLRequest.applyCommonSealNetworkOptions(settings: VaultSettingsState) {

@@ -45,6 +45,8 @@ import com.vaultgallery.app.download.DownloadTaskState
 import com.vaultgallery.app.download.DownloadTaskStatus
 import com.vaultgallery.app.download.VideoPreviewInfo
 import com.vaultgallery.app.download.WebViewCookieExtractor
+import com.vaultgallery.app.media.VaultFfmpegTool
+import com.vaultgallery.app.media.VideoCompressPreset
 import com.vaultgallery.app.media.VideoFrameCapturer
 import com.vaultgallery.app.ui.screens.formatFileSize
 import kotlinx.coroutines.Dispatchers
@@ -1520,6 +1522,156 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
 
     fun openFavoritesInFeed(shuffle: Boolean = false) {
         openInFeed(source = FeedSourceFilter.FAVORITES, startVideoKey = null, shuffle = shuffle)
+    }
+
+    fun setDownloadSubtitlesEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            container.preferences.setDownloadSubtitlesEnabled(enabled)
+        }
+    }
+
+    // --- Built-in FFmpeg Video Toolbox (Lossless Trim / H.265 Compress / Extract M4A) ---
+
+    suspend fun runFfmpegTrimToVault(
+        item: UnifiedLibraryItem,
+        startMs: Long,
+        endMs: Long,
+        onProgress: (Float, String) -> Unit,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val (srcFile, isEncrypted) = resolveLocalFileForToolbox(item)
+            ?: return@withContext Result.failure(IllegalStateException("仅支持本地视频（云端视频请先下载本地副本）"))
+        val baseStem = item.title.substringBeforeLast('.')
+        val targetName = "${baseStem}_片段.mp4"
+        val res = VaultFfmpegTool.trimLossless(
+            context = container.appContext,
+            sourceFile = srcFile,
+            isEncrypted = isEncrypted,
+            session = container.session,
+            startMs = startMs,
+            endMs = endMs,
+            targetFileName = targetName,
+            onProgress = onProgress,
+        )
+        res.fold(
+            onSuccess = { out ->
+                try {
+                    onProgress(0.92f, "正在加密新片段入库...")
+                    val summary = container.repository.importLocalFiles(
+                        files = listOf(out.outputFile),
+                        deleteOriginals = true,
+                        targetFolderId = item.vaultEntity?.folderId,
+                    )
+                    if (summary.importedCount > 0) {
+                        container.syncManager.enqueueAutoBackupIfEnabled()
+                        _events.emit(VaultUiEvent.ShowMessage("无损裁剪完成并已加密入库（${formatFileSize(out.outputBytes)}）"))
+                        Result.success(Unit)
+                    } else {
+                        Result.failure(IllegalStateException("裁剪后的文件加密入库失败"))
+                    }
+                } finally {
+                    VaultFfmpegTool.cleanupResultWorkspace(out.outputFile)
+                }
+            },
+            onFailure = { Result.failure(it) },
+        )
+    }
+
+    suspend fun runFfmpegCompressToVault(
+        item: UnifiedLibraryItem,
+        preset: VideoCompressPreset,
+        moveOriginalToTrash: Boolean,
+        onProgress: (Float, String) -> Unit,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val (srcFile, isEncrypted) = resolveLocalFileForToolbox(item)
+            ?: return@withContext Result.failure(IllegalStateException("仅支持本地视频（云端视频请先下载本地副本）"))
+        val baseStem = item.title.substringBeforeLast('.')
+        val targetName = "${baseStem}_瘦身.mp4"
+        val res = VaultFfmpegTool.compressVideo(
+            context = container.appContext,
+            sourceFile = srcFile,
+            isEncrypted = isEncrypted,
+            session = container.session,
+            totalDurationMs = item.durationMs,
+            preset = preset,
+            targetFileName = targetName,
+            onProgress = onProgress,
+        )
+        res.fold(
+            onSuccess = { out ->
+                try {
+                    onProgress(0.94f, "正在加密瘦身版本入库...")
+                    val summary = container.repository.importLocalFiles(
+                        files = listOf(out.outputFile),
+                        deleteOriginals = true,
+                        targetFolderId = item.vaultEntity?.folderId,
+                    )
+                    if (summary.importedCount > 0) {
+                        if (moveOriginalToTrash && item.vaultEntity != null) {
+                            container.repository.moveToTrash(listOf(item.vaultEntity))
+                        }
+                        container.syncManager.enqueueAutoBackupIfEnabled()
+                        val savedPct = if (out.originalBytes > 0L) {
+                            (((out.originalBytes - out.outputBytes).toDouble() / out.originalBytes) * 100.0).toInt()
+                        } else 0
+                        val msg = "瘦身完成：${formatFileSize(out.originalBytes)} → ${formatFileSize(out.outputBytes)}" +
+                            if (savedPct > 0) "（节省 $savedPct%）" else ""
+                        _events.emit(VaultUiEvent.ShowMessage(msg))
+                        Result.success(Unit)
+                    } else {
+                        Result.failure(IllegalStateException("瘦身视频加密入库失败"))
+                    }
+                } finally {
+                    VaultFfmpegTool.cleanupResultWorkspace(out.outputFile)
+                }
+            },
+            onFailure = { Result.failure(it) },
+        )
+    }
+
+    suspend fun runFfmpegExtractAudio(
+        item: UnifiedLibraryItem,
+        onProgress: (Float, String) -> Unit,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val (srcFile, isEncrypted) = resolveLocalFileForToolbox(item)
+            ?: return@withContext Result.failure(IllegalStateException("仅支持本地视频"))
+        val baseStem = item.title.substringBeforeLast('.')
+        val targetName = "${baseStem}_音频.m4a"
+        val res = VaultFfmpegTool.extractAudioM4a(
+            context = container.appContext,
+            sourceFile = srcFile,
+            isEncrypted = isEncrypted,
+            session = container.session,
+            totalDurationMs = item.durationMs,
+            targetFileName = targetName,
+            onProgress = onProgress,
+        )
+        res.fold(
+            onSuccess = { out ->
+                try {
+                    val destDir = container.sealRepository.resolvePreferredDownloadDir(settings.value.sealDirectoryPath)
+                    val destFile = java.io.File(destDir, out.outputFile.name)
+                    out.outputFile.copyTo(destFile, overwrite = true)
+                    _events.emit(VaultUiEvent.ShowMessage("已提取高清音频（${formatFileSize(destFile.length())}）至隐藏目录"))
+                    Result.success(Unit)
+                } finally {
+                    VaultFfmpegTool.cleanupResultWorkspace(out.outputFile)
+                }
+            },
+            onFailure = { Result.failure(it) },
+        )
+    }
+
+    private fun resolveLocalFileForToolbox(item: UnifiedLibraryItem): Pair<java.io.File, Boolean>? {
+        val vault = item.vaultEntity
+        val seal = item.sealFile
+        return when {
+            vault != null -> {
+                val enc = container.repository.getEncryptedMediaFile(vault.id)
+                if (enc.isFile) enc to true else null
+            }
+            seal != null && seal.file.isFile -> seal.file to false
+            else -> null
+        }
     }
 
     // --- Built-in Seal/yt-dlp Downloader Actions ---

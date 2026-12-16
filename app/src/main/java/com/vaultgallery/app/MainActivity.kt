@@ -1,6 +1,8 @@
 package com.vaultgallery.app
 
 import android.Manifest
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.net.Uri
@@ -32,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -79,9 +82,12 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.vaultgallery.app.ai.AiSemanticSearchHit
 import com.vaultgallery.app.crypto.VaultMode
+import com.vaultgallery.app.data.MediaOrganizeUtils
 import com.vaultgallery.app.data.ThemeMode
 import com.vaultgallery.app.data.UnlockMethod
 import com.vaultgallery.app.data.VaultMediaEntity
+import com.vaultgallery.app.download.DownloadQualityPreset
+import com.vaultgallery.app.download.UrlExtractor
 import com.vaultgallery.app.security.AppIconDisguiseManager
 import com.vaultgallery.app.security.PanicLockSensorMonitor
 import com.vaultgallery.app.ui.DriveAuthAction
@@ -109,6 +115,7 @@ import com.vaultgallery.app.ui.screens.TaskCenterScreen
 import com.vaultgallery.app.ui.screens.TikTokFeedScreen
 import com.vaultgallery.app.ui.screens.TrashScreen
 import com.vaultgallery.app.ui.screens.VaultGridScreen
+import com.vaultgallery.app.ui.screens.VideoToolboxSheet
 import com.vaultgallery.app.ui.theme.AdaptiveNavRail
 import com.vaultgallery.app.ui.theme.DockDestination
 import com.vaultgallery.app.ui.theme.FloatingGlassDock
@@ -428,8 +435,9 @@ class MainActivity : FragmentActivity() {
                             }
                         }
 
-                        fun openCookieLoginPage() {
-                            navController.navigate("cookie_login") {
+                        fun openCookieLoginPage(initialUrl: String = "https://x.com/i/flow/login") {
+                            val encoded = Uri.encode(initialUrl)
+                            navController.navigate("cookie_login?url=$encoded") {
                                 launchSingleTop = true
                             }
                         }
@@ -479,7 +487,29 @@ class MainActivity : FragmentActivity() {
 
                         var coverPickerTarget by remember { mutableStateOf<VaultMediaEntity?>(null) }
                         var livePreviewTarget by remember { mutableStateOf<UnifiedLibraryItem?>(null) }
+                        var toolboxTarget by remember { mutableStateOf<UnifiedLibraryItem?>(null) }
                         var similarHitsDialog by remember { mutableStateOf<List<AiSemanticSearchHit>?>(null) }
+                        var clipboardSniffedUrl by remember { mutableStateOf<String?>(null) }
+                        var lastDismissedClipUrl by remember { mutableStateOf<String?>(null) }
+
+                        // Silent clipboard video-link sniffer (strictly disabled in Decoy mode; waits 260ms for Android 12+ focus)
+                        LaunchedEffect(isResumed, isDecoyMode) {
+                            if (!isResumed || isDecoyMode) return@LaunchedEffect
+                            kotlinx.coroutines.delay(260L)
+                            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return@LaunchedEffect
+                            val clipText = runCatching {
+                                cm.primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString()
+                            }.getOrNull().orEmpty()
+                            val candidate = UrlExtractor.extractFirstUrl(clipText)
+                            if (candidate != null &&
+                                !UrlExtractor.isRootDomainOnly(candidate) &&
+                                MediaOrganizeUtils.detectSourcePlatformTag(candidate) != null &&
+                                candidate != lastDismissedClipUrl &&
+                                downloadTasks.none { it.url == candidate && it.status.isActive }
+                            ) {
+                                clipboardSniffedUrl = candidate
+                            }
+                        }
 
                         fun launchFindSimilar(mediaKey: String) {
                             viewModel.findSimilarMedia(mediaKey) { hits ->
@@ -616,6 +646,7 @@ class MainActivity : FragmentActivity() {
                                                 viewModel.openScopedKeysInFeed(label, keys)
                                                 navigateToTopTab("feed")
                                             },
+                                            onOpenVideoToolbox = { item -> toolboxTarget = item },
                                             onBatchExport = { viewModel.exportMedia(it) },
                                             onBatchDelete = { viewModel.deleteUnifiedItems(it) },
                                             onBatchTrash = { list, perm -> viewModel.moveUnifiedItemsToTrash(list, perm) },
@@ -706,6 +737,7 @@ class MainActivity : FragmentActivity() {
                                             imageLoader = vaultApp.container.imageLoader,
                                             onOpenSettings = { openSettingsPage() },
                                             onOpenCookieLogin = { openCookieLoginPage() },
+                                            onOpenCookieLoginForSite = { loginUrl -> openCookieLoginPage(loginUrl) },
                                             onOpenTaskCenter = { openTaskCenterPage() },
                                             onRefreshVersion = { viewModel.refreshYtDlpVersion() },
                                             onUpdateYtDlp = { viewModel.updateYtDlpKernel() },
@@ -735,6 +767,7 @@ class MainActivity : FragmentActivity() {
                                             },
                                             onToggleAria2c = { viewModel.setDownloadUseAria2c(it) },
                                             onToggleQuickDownloadAutoStart = { viewModel.setQuickDownloadAutoStart(it) },
+                                            onToggleDownloadSubtitles = { viewModel.setDownloadSubtitlesEnabled(it) },
                                             onSaveAdvancedConfig = { cookies, proxy, ua, args ->
                                                 viewModel.saveDownloadAdvancedSettings(cookies, proxy, ua, args)
                                             },
@@ -743,8 +776,20 @@ class MainActivity : FragmentActivity() {
                                         )
                                     }
 
-                                    composable("cookie_login") {
+                                    composable(
+                                        route = "cookie_login?url={url}",
+                                        arguments = listOf(
+                                            navArgument("url") {
+                                                type = NavType.StringType
+                                                defaultValue = "https://x.com/i/flow/login"
+                                            }
+                                        ),
+                                    ) { backStackEntry ->
+                                        val initUrl = backStackEntry.arguments?.getString("url")
+                                            ?.takeIf { it.isNotBlank() }
+                                            ?: "https://x.com/i/flow/login"
                                         CookieWebViewScreen(
+                                            initialUrl = initUrl,
                                             existingCookiesText = settings.downloadCookiesText,
                                             onCookiesSaved = { cookies, ua, count, domains ->
                                                 viewModel.saveExtractedCookies(cookies, ua, count, domains)
@@ -1137,6 +1182,84 @@ class MainActivity : FragmentActivity() {
                                     onFindSimilar = { launchFindSimilar(previewTarget.key) },
                                     onDismiss = { livePreviewTarget = null },
                                 )
+                            }
+
+                            val tbTarget = toolboxTarget
+                            if (tbTarget != null) {
+                                VideoToolboxSheet(
+                                    item = tbTarget,
+                                    viewModel = viewModel,
+                                    onDismiss = { toolboxTarget = null },
+                                )
+                            }
+
+                            val sniffedUrl = clipboardSniffedUrl
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = sniffedUrl != null && isTopLevelTab && currentRoute != "download",
+                                enter = fadeIn(tween(180)),
+                                exit = fadeOut(tween(150)),
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .statusBarsPadding()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                            ) {
+                                if (sniffedUrl != null) {
+                                    val platform = MediaOrganizeUtils.detectSourcePlatformTag(sniffedUrl) ?: "视频"
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = VaultTheme.colors.cardSurface,
+                                        shadowElevation = 8.dp,
+                                        border = androidx.compose.foundation.BorderStroke(
+                                            1.dp,
+                                            VaultTheme.colors.accent.copy(alpha = 0.55f),
+                                        ),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "检测到剪贴板 $platform 视频链接",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = VaultTheme.colors.textPrimary,
+                                                )
+                                                Text(
+                                                    text = sniffedUrl,
+                                                    fontSize = 10.sp,
+                                                    color = VaultTheme.colors.textSecondary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            TextButton(
+                                                onClick = {
+                                                    lastDismissedClipUrl = sniffedUrl
+                                                    clipboardSniffedUrl = null
+                                                    viewModel.enqueueDownload(
+                                                        rawText = sniffedUrl,
+                                                        quality = DownloadQualityPreset.fromKey(settings.downloadQuality),
+                                                        autoEncrypt = settings.downloadAutoEncrypt,
+                                                    )
+                                                    navigateToTopTab("download")
+                                                },
+                                            ) {
+                                                Text("一键下载", fontWeight = FontWeight.Bold, color = VaultTheme.colors.accent, fontSize = 12.sp)
+                                            }
+                                            TextButton(
+                                                onClick = {
+                                                    lastDismissedClipUrl = sniffedUrl
+                                                    clipboardSniffedUrl = null
+                                                },
+                                            ) {
+                                                Text("忽略", fontSize = 12.sp, color = VaultTheme.colors.textSecondary)
+                                            }
+                                        }
+                                    }
+                                }
                             }
 
                             val simHits = similarHitsDialog

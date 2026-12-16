@@ -48,6 +48,23 @@ data class CookieExtractSummary(
     val domains: List<String>,
 )
 
+enum class CookieHealthStatus(val label: String) {
+    HEALTHY("正常"),
+    EXPIRING_SOON("即将过期"),
+    EXPIRED("已过期"),
+    MISSING("未登录"),
+}
+
+data class SiteCookieHealth(
+    val siteName: String,
+    val loginUrl: String,
+    val totalCookies: Int,
+    val authCookieCount: Int,
+    val earliestExpiryEpochSec: Long,
+    val status: CookieHealthStatus,
+    val statusDetail: String,
+)
+
 /**
  * Extracts login cookies from Android's embedded WebView into standard Netscape `cookies.txt`
  * format for `yt-dlp` (combining Seal's SQLite DB read + live `CookieManager.getCookie` fallback
@@ -323,5 +340,114 @@ object WebViewCookieExtractor {
             }
             list
         }.getOrDefault(emptyList())
+    }
+
+    private data class SiteCookieSpec(
+        val siteName: String,
+        val loginUrl: String,
+        val domainHints: List<String>,
+        val authCookieNames: Set<String>,
+    )
+
+    private val SITE_COOKIE_SPECS = listOf(
+        SiteCookieSpec(
+            siteName = "X / Twitter",
+            loginUrl = "https://x.com/i/flow/login",
+            domainHints = listOf("x.com", "twitter.com"),
+            authCookieNames = setOf("auth_token", "ct0", "twid"),
+        ),
+        SiteCookieSpec(
+            siteName = "抖音",
+            loginUrl = "https://www.douyin.com/",
+            domainHints = listOf("douyin.com", "iesdouyin.com"),
+            authCookieNames = setOf("sessionid", "sessionid_ss", "ttwid", "passport_csrf_token"),
+        ),
+        SiteCookieSpec(
+            siteName = "YouTube",
+            loginUrl = "https://accounts.google.com/ServiceLogin?service=youtube",
+            domainHints = listOf("youtube.com", "google.com"),
+            authCookieNames = setOf("SAPISID", "SID", "__Secure-3PSID", "LOGIN_INFO"),
+        ),
+        SiteCookieSpec(
+            siteName = "B站",
+            loginUrl = "https://passport.bilibili.com/login",
+            domainHints = listOf("bilibili.com"),
+            authCookieNames = setOf("SESSDATA", "bili_jct", "DedeUserID"),
+        ),
+        SiteCookieSpec(
+            siteName = "TikTok",
+            loginUrl = "https://www.tiktok.com/login",
+            domainHints = listOf("tiktok.com"),
+            authCookieNames = setOf("sessionid", "sessionid_ss", "sid_tt"),
+        ),
+    )
+
+    /**
+     * Evaluates per-site cookie health (auth token presence + earliest expiry) without ever exposing raw cookie values.
+     */
+    fun inspectSiteCookieHealth(
+        cookiesText: String,
+        nowEpochSec: Long = System.currentTimeMillis() / 1000L,
+    ): List<SiteCookieHealth> {
+        val entries = parseNetscapeCookies(cookiesText)
+        val expiringSoonCutoff = nowEpochSec + 7L * 86_400L
+
+        return SITE_COOKIE_SPECS.map { spec ->
+            val siteEntries = entries.filter { e ->
+                val dom = e.domain.removePrefix(HTTP_ONLY_PREFIX).trimStart('.').lowercase()
+                spec.domainHints.any { hint -> dom == hint || dom.endsWith(".$hint") }
+            }
+            if (siteEntries.isEmpty()) {
+                return@map SiteCookieHealth(
+                    siteName = spec.siteName,
+                    loginUrl = spec.loginUrl,
+                    totalCookies = 0,
+                    authCookieCount = 0,
+                    earliestExpiryEpochSec = 0L,
+                    status = CookieHealthStatus.MISSING,
+                    statusDetail = "未登录",
+                )
+            }
+            val authEntries = siteEntries.filter { it.name in spec.authCookieNames }
+            val checkPool = authEntries.ifEmpty { siteEntries }
+            val timedExpiries = checkPool.map { it.expiryEpochSec }.filter { it > 0L }
+            val earliest = timedExpiries.minOrNull() ?: 0L
+            val expiredAuth = authEntries.isNotEmpty() && authEntries.all { it.expiryEpochSec in 1L..nowEpochSec }
+            val status = when {
+                expiredAuth || (earliest in 1L..nowEpochSec && authEntries.any { it.expiryEpochSec in 1L..nowEpochSec }) ->
+                    CookieHealthStatus.EXPIRED
+                earliest in (nowEpochSec + 1L)..expiringSoonCutoff ->
+                    CookieHealthStatus.EXPIRING_SOON
+                authEntries.isNotEmpty() ->
+                    CookieHealthStatus.HEALTHY
+                else ->
+                    CookieHealthStatus.EXPIRING_SOON
+            }
+            val detail = when (status) {
+                CookieHealthStatus.EXPIRED -> "凭证已过期，请刷新登录"
+                CookieHealthStatus.EXPIRING_SOON -> if (authEntries.isEmpty()) {
+                    "仅有基础 Cookie (${siteEntries.size})，建议重新登录"
+                } else {
+                    val days = ((earliest - nowEpochSec) / 86_400L).coerceAtLeast(0L)
+                    if (days == 0L) "24 小时内过期" else "剩余约 $days 天"
+                }
+                CookieHealthStatus.HEALTHY -> if (earliest > nowEpochSec) {
+                    val days = ((earliest - nowEpochSec) / 86_400L).coerceAtLeast(1L)
+                    "有效 · 约 $days 天 (${siteEntries.size}条)"
+                } else {
+                    "有效 (${siteEntries.size}条)"
+                }
+                CookieHealthStatus.MISSING -> "未登录"
+            }
+            SiteCookieHealth(
+                siteName = spec.siteName,
+                loginUrl = spec.loginUrl,
+                totalCookies = siteEntries.size,
+                authCookieCount = authEntries.size,
+                earliestExpiryEpochSec = earliest,
+                status = status,
+                statusDetail = detail,
+            )
+        }
     }
 }

@@ -157,6 +157,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.ByteArrayDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
@@ -561,6 +562,34 @@ fun VaultGestureVideoPlayer(
         playbackError = null
         isEnded = false
         val extSub = externalSubtitleUri
+        val autoSidecarSub: Pair<Uri, DataSource.Factory>? = if (extSub == null) {
+            when (source) {
+                is VideoPlaybackSource.LocalEncrypted -> {
+                    val subBytes = container.repository.loadDecryptedSubtitleBytes(source.mediaId)
+                    if (subBytes != null && subBytes.isNotEmpty()) {
+                        val syntheticUri = Uri.parse("vault-sub://${source.mediaId}.srt")
+                        syntheticUri to DataSource.Factory { ByteArrayDataSource(subBytes) }
+                    } else null
+                }
+                is VideoPlaybackSource.CloudEncryptedStream -> {
+                    val subBytes = container.repository.loadDecryptedSubtitleBytes(source.mediaId)
+                    if (subBytes != null && subBytes.isNotEmpty()) {
+                        val syntheticUri = Uri.parse("vault-sub://${source.mediaId}.srt")
+                        syntheticUri to DataSource.Factory { ByteArrayDataSource(subBytes) }
+                    } else null
+                }
+                is VideoPlaybackSource.LocalPlainFile -> {
+                    val parent = source.file.parentFile
+                    val stem = source.file.nameWithoutExtension
+                    val sibling = parent?.listFiles()?.firstOrNull { f ->
+                        f.isFile && f.name.startsWith(stem) &&
+                            (f.extension.equals("srt", true) || f.extension.equals("vtt", true))
+                    }
+                    sibling?.let { Uri.fromFile(it) to DefaultDataSource.Factory(context) }
+                }
+            }
+        } else null
+
         if (extSub != null) {
             val mime = guessSubtitleMimeType(extSub.toString())
             val effectiveSubUri = if (subtitleOffsetMs != 0L) {
@@ -579,6 +608,26 @@ fun VaultGestureVideoPlayer(
                 videoFactory = videoFactory,
                 subtitleFactory = DefaultDataSource.Factory(context),
                 subtitleUri = effectiveSubUri,
+            )
+            val extractorsFactory = VaultExoPlayerFactory.createExtractorsFactory()
+            val mergedSource = DefaultMediaSourceFactory(routingFactory, extractorsFactory).createMediaSource(mediaItem)
+            player.setMediaSource(mergedSource)
+        } else if (autoSidecarSub != null) {
+            val (subUri, subFactory) = autoSidecarSub
+            val mime = guessSubtitleMimeType(subUri.toString())
+            val subConfig = MediaItem.SubtitleConfiguration.Builder(subUri)
+                .setMimeType(mime)
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                .setLabel("自动匹配双语字幕")
+                .build()
+            val mediaItem = MediaItem.Builder()
+                .setUri(uri)
+                .setSubtitleConfigurations(listOf(subConfig))
+                .build()
+            val routingFactory = SubtitleRoutingDataSourceFactory(
+                videoFactory = videoFactory,
+                subtitleFactory = subFactory,
+                subtitleUri = subUri,
             )
             val extractorsFactory = VaultExoPlayerFactory.createExtractorsFactory()
             val mergedSource = DefaultMediaSourceFactory(routingFactory, extractorsFactory).createMediaSource(mediaItem)

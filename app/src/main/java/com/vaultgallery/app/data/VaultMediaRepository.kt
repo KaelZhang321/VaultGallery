@@ -145,6 +145,31 @@ class VaultMediaRepository(
 
     fun getEncryptedSpriteFile(id: String): File = File(keyManager.getSpritesDir(), "$id.spr")
 
+    fun getEncryptedSubtitleFile(id: String): File = File(keyManager.getSpritesDir(), "$id.sub")
+
+    suspend fun saveEncryptedSubtitle(id: String, plainSubtitleFile: File): Boolean = withContext(Dispatchers.IO) {
+        if (!plainSubtitleFile.isFile || plainSubtitleFile.length() == 0L) return@withContext false
+        runCatching {
+            val subBytes = plainSubtitleFile.readBytes()
+            val outFile = getEncryptedSubtitleFile(id)
+            keyManager.session.withVmk { vmk ->
+                ChunkedAesGcmCrypto.encryptBytes(subBytes, outFile, vmk)
+            }
+            subBytes.fill(0)
+            true
+        }.getOrDefault(false)
+    }
+
+    suspend fun loadDecryptedSubtitleBytes(id: String): ByteArray? = withContext(Dispatchers.IO) {
+        val file = getEncryptedSubtitleFile(id)
+        if (!file.isFile) return@withContext null
+        runCatching {
+            keyManager.session.withVmk { vmk ->
+                ChunkedAesGcmCrypto.decryptToBytes(file, vmk)
+            }
+        }.getOrNull()
+    }
+
     suspend fun clearDecoyDatabase() = withContext(Dispatchers.IO) {
         decoyDb.clearAllTables()
     }

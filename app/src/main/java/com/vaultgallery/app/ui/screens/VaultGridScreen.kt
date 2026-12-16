@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -221,6 +222,7 @@ fun VaultGridScreen(
     onBatchModifyTags: (List<VaultMediaEntity>, String, BatchTagMode) -> Unit = { list, raw, _ -> onBatchUpdateTags(list, raw) },
     onBatchCleanFilenames: (List<UnifiedLibraryItem>) -> Unit = {},
     onLaunchFilteredFeed: (label: String, videoKeys: List<String>) -> Unit = { _, _ -> },
+    onOpenVideoToolbox: (UnifiedLibraryItem) -> Unit = {},
     onBatchExport: (List<VaultMediaEntity>) -> Unit,
     onBatchDelete: (List<UnifiedLibraryItem>) -> Unit,
     onBatchTrash: (List<UnifiedLibraryItem>, permanentVaultDelete: Boolean) -> Unit = { list, _ -> onBatchDelete(list) },
@@ -378,6 +380,16 @@ fun VaultGridScreen(
                                         }
                                     ) {
                                         Icon(Icons.Default.PhotoLibrary, contentDescription = "调整封面", tint = colors.accent)
+                                    }
+                                }
+                                if (single.mediaType == MediaType.VIDEO) {
+                                    IconButton(
+                                        onClick = {
+                                            selectedKeys = emptySet()
+                                            onOpenVideoToolbox(single)
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.ContentCut, contentDescription = "FFmpeg 剪辑/瘦身/提音频", tint = colors.accent)
                                     }
                                 }
                                 if (!isDecoyMode) {

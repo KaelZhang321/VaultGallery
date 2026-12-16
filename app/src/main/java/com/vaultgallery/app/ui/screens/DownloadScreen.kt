@@ -82,9 +82,11 @@ import androidx.compose.ui.unit.sp
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import com.vaultgallery.app.data.VaultSettingsState
+import com.vaultgallery.app.download.CookieHealthStatus
 import com.vaultgallery.app.download.DownloadQualityPreset
 import com.vaultgallery.app.download.DownloadTaskState
 import com.vaultgallery.app.download.DownloadTaskStatus
+import com.vaultgallery.app.download.UrlExtractor
 import com.vaultgallery.app.download.VideoPreviewInfo
 import com.vaultgallery.app.download.WebViewCookieExtractor
 import androidx.compose.animation.AnimatedVisibility
@@ -118,6 +120,7 @@ fun DownloadScreen(
     imageLoader: ImageLoader,
     onOpenSettings: () -> Unit,
     onOpenCookieLogin: () -> Unit,
+    onOpenCookieLoginForSite: (String) -> Unit = { onOpenCookieLogin() },
     onOpenTaskCenter: () -> Unit = {},
     onRefreshVersion: () -> Unit,
     onUpdateYtDlp: () -> Unit,
@@ -139,6 +142,7 @@ fun DownloadScreen(
     onPlayDownloadedFile: (String) -> Unit,
     onToggleAria2c: (Boolean) -> Unit,
     onToggleQuickDownloadAutoStart: (Boolean) -> Unit,
+    onToggleDownloadSubtitles: (Boolean) -> Unit = {},
     onSaveAdvancedConfig: (cookiesText: String, proxyUrl: String, userAgent: String, customArgs: String) -> Unit,
     onClearCookies: () -> Unit,
     onLockClick: () -> Unit,
@@ -172,6 +176,10 @@ fun DownloadScreen(
     val (cookieCount, cookieDomains) = remember(settings.downloadCookiesText) {
         WebViewCookieExtractor.summarizeCookiesText(settings.downloadCookiesText)
     }
+    val siteCookieHealth = remember(settings.downloadCookiesText) {
+        WebViewCookieExtractor.inspectSiteCookieHealth(settings.downloadCookiesText)
+    }
+    val detectedUrls = remember(urlInput) { UrlExtractor.extractUrls(urlInput) }
 
     LaunchedEffect(isDecoyMode) {
         if (!isDecoyMode && ytDlpVersion == null) {
@@ -288,32 +296,93 @@ fun DownloadScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                // 1. Cookie quick status strip if not logged in yet
-                if (cookieCount == 0) {
-                    item(key = "cookie_tip") {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = colors.accent.copy(alpha = 0.14f),
-                            contentColor = colors.textPrimary,
-                            border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.35f)),
-                            modifier = Modifier.fillMaxWidth(),
+                // 1. Multi-Site Cookie Health Board (expiry warnings + 1-tap refresh per site)
+                item(key = "cookie_health_board") {
+                    val alertSites = siteCookieHealth.filter {
+                        it.status == CookieHealthStatus.EXPIRED || it.status == CookieHealthStatus.EXPIRING_SOON
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (alertSites.isNotEmpty()) colors.warning.copy(alpha = 0.10f) else colors.cardSurface,
+                        contentColor = colors.textPrimary,
+                        border = BorderStroke(
+                            1.dp,
+                            if (alertSites.isNotEmpty()) colors.warning.copy(alpha = 0.40f) else colors.cardBorder,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Default.Cookie,
+                                        contentDescription = null,
+                                        tint = if (alertSites.isNotEmpty()) colors.warning else colors.accent,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = when {
+                                            alertSites.isNotEmpty() -> "${alertSites.joinToString("/") { it.siteName }} 凭证需刷新"
+                                            cookieCount == 0 -> "多站点登录 Cookie 看板（点击站点一键提取）"
+                                            else -> "多站点登录状态 · 共托管 $cookieCount 条 Cookie"
+                                        },
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                                    .horizontalScroll(rememberScrollState()),
                             ) {
-                                Icon(Icons.Default.Cookie, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "下载 X / 抖音 / YouTube 受限视频前，建议先登录提取 Cookie",
-                                    fontSize = 12.sp,
-                                    color = colors.textPrimary,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(onClick = onOpenCookieLogin) {
-                                    Text("去登录", fontWeight = FontWeight.Bold, color = colors.accent)
+                                siteCookieHealth.forEach { health ->
+                                    val dotColor = when (health.status) {
+                                        CookieHealthStatus.HEALTHY -> colors.synced
+                                        CookieHealthStatus.EXPIRING_SOON -> colors.warning
+                                        CookieHealthStatus.EXPIRED -> colors.danger
+                                        CookieHealthStatus.MISSING -> colors.textSecondary
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = dotColor.copy(alpha = 0.12f),
+                                        border = BorderStroke(1.dp, dotColor.copy(alpha = 0.35f)),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { onOpenCookieLoginForSite(health.loginUrl) },
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                                        ) {
+                                            Text(
+                                                text = "${health.siteName} · ${health.status.label}",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = dotColor,
+                                            )
+                                            Text(
+                                                text = health.statusDetail,
+                                                fontSize = 9.sp,
+                                                color = colors.textSecondary,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -330,7 +399,7 @@ fun DownloadScreen(
                                 if (it.isBlank()) onClearPreview()
                             },
                             placeholder = {
-                                Text("粘贴 X / 抖音 / YouTube / B站 / TikTok 链接或分享文案...", fontSize = 13.sp)
+                                Text("粘贴 X / 抖音 / YouTube / B站 / TikTok 链接（支持多行批量粘贴）...", fontSize = 13.sp)
                             },
                             leadingIcon = { Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(18.dp)) },
                             trailingIcon = {
@@ -345,6 +414,15 @@ fun DownloadScreen(
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth(),
                         )
+                        if (detectedUrls.size > 1) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "✓ 已识别 ${detectedUrls.size} 条链接，点击「开始下载」将自动批量入队并按来源打标",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.synced,
+                            )
+                        }
 
                         Spacer(modifier = Modifier.height(10.dp))
 
@@ -633,12 +711,25 @@ fun DownloadScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("aria2c 8线程极速下载", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                            Text("多线程并行拉取直连 MP4，大幅提速", fontSize = 11.sp, color = colors.textSecondary)
+                            Text("aria2c 16线程极速下载", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            Text("多线程并行拉取直连 MP4 + HLS 并发分片", fontSize = 11.sp, color = colors.textSecondary)
                         }
                         Switch(
                             checked = settings.downloadUseAria2c,
                             onCheckedChange = onToggleAria2c,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("同步拉取中英双语字幕", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            Text("下载 YouTube/外语视频时自动加密保存字幕并在影院播放器挂载", fontSize = 11.sp, color = colors.textSecondary)
+                        }
+                        Switch(
+                            checked = settings.downloadSubtitlesEnabled,
+                            onCheckedChange = onToggleDownloadSubtitles,
                         )
                     }
                     Row(
