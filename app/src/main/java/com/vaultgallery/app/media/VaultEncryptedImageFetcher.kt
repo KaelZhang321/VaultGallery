@@ -1,21 +1,22 @@
 package com.vaultgallery.app.media
 
 import android.content.Context
-import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import android.media.MediaMetadataRetriever
 import android.os.Build
 import coil.ImageLoader
 import coil.decode.DataSource
 import coil.decode.ImageSource
+import coil.fetch.DrawableResult
 import coil.fetch.FetchResult
 import coil.fetch.Fetcher
 import coil.fetch.SourceResult
+import coil.memory.MemoryCache
 import coil.request.CachePolicy
 import coil.request.Options
 import com.vaultgallery.app.crypto.ChunkedAesGcmCrypto
 import com.vaultgallery.app.crypto.VaultSession
 import okio.Buffer
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 
@@ -78,9 +79,9 @@ class LocalVideoThumbnailFetcher(
             throw IOException("Video file not found: ${request.file.absolutePath}")
         }
         val retriever = MediaMetadataRetriever()
-        val jpegBytes = try {
+        val bitmap = try {
             retriever.setDataSource(request.file.absolutePath)
-            val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                 retriever.getScaledFrameAtTime(
                     -1L,
                     MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
@@ -90,23 +91,14 @@ class LocalVideoThumbnailFetcher(
             } else {
                 retriever.frameAtTime
             } ?: throw IOException("Unable to extract video frame: ${request.file.name}")
-
-            try {
-                ByteArrayOutputStream().use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 78, out)
-                    out.toByteArray()
-                }
-            } finally {
-                bitmap.recycle()
-            }
         } finally {
             runCatching { retriever.release() }
         }
 
-        val buffer = Buffer().write(jpegBytes)
-        return SourceResult(
-            source = ImageSource(source = buffer, context = options.context),
-            mimeType = "image/jpeg",
+        // Return BitmapDrawable directly (eliminates wasteful Bitmap -> JPEG compress -> JPEG decode round-trip!)
+        return DrawableResult(
+            drawable = BitmapDrawable(options.context.resources, bitmap),
+            isSampled = true,
             dataSource = DataSource.MEMORY,
         )
     }
@@ -126,9 +118,16 @@ fun createVaultImageLoader(context: Context, session: VaultSession): ImageLoader
             add(VaultEncryptedImageFetcher.Factory(session))
             add(LocalVideoThumbnailFetcher.Factory())
         }
+        // Tuned RAM cache (25% heap) + RGB_565 cuts thumbnail memory footprint by ~50% while staying disk-zero
+        .memoryCache {
+            MemoryCache.Builder(context)
+                .maxSizePercent(0.25)
+                .build()
+        }
+        .allowRgb565(true)
         // Strictly disable disk cache so decrypted vault & hidden Seal thumbnails never hit flash storage
         .diskCachePolicy(CachePolicy.DISABLED)
         .memoryCachePolicy(CachePolicy.ENABLED)
-        .crossfade(true)
+        .crossfade(120)
         .build()
 }

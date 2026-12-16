@@ -117,26 +117,22 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
-import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
-import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
-import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.vaultgallery.app.AppContainer
 import com.vaultgallery.app.R
 import com.vaultgallery.app.data.SealMediaFile
@@ -146,6 +142,7 @@ import com.vaultgallery.app.media.LocalVideoThumbnail
 import com.vaultgallery.app.media.VaultEncryptedDataSource
 import com.vaultgallery.app.media.VaultEncryptedImage
 import com.vaultgallery.app.media.VaultEncryptedMediaDataSource
+import com.vaultgallery.app.media.VaultExoPlayerFactory
 import com.vaultgallery.app.media.VaultRemoteRangeDataSource
 import com.vaultgallery.app.media.VideoSpritePreviewManager
 import com.vaultgallery.app.ui.FeedSourceFilter
@@ -222,35 +219,14 @@ fun TikTokFeedScreen(
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
-    val mediaAudioAttrs = remember {
-        AudioAttributes.Builder()
-            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-            .setUsage(C.USAGE_MEDIA)
-            .build()
-    }
+    val mediaAudioAttrs = VaultExoPlayerFactory.mediaAudioAttributes
 
-    // Single reusable ExoPlayer instance across the entire TikTok feed (zero teardown lag!)
+    // Single reusable low-latency ExoPlayer instance across the entire TikTok feed (250ms start buffer, warm codec reuse!)
     val sharedPlayer = remember(context) {
-        val renderersFactory = DefaultRenderersFactory(context)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
-            .setEnableDecoderFallback(true)
-        val trackSelector = DefaultTrackSelector(context).apply {
-            parameters = buildUponParameters()
-                .setAudioOffloadPreferences(
-                    TrackSelectionParameters.AudioOffloadPreferences.Builder()
-                        .setAudioOffloadMode(TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED)
-                        .build()
-                )
-                .build()
-        }
-        ExoPlayer.Builder(context, renderersFactory)
-            .setTrackSelector(trackSelector)
-            .setAudioAttributes(mediaAudioAttrs, /* handleAudioFocus = */ true)
-            .setHandleAudioBecomingNoisy(true)
-            .build()
-            .apply {
-                volume = 1f
-            }
+        VaultExoPlayerFactory.createPlayer(
+            context = context,
+            isCloudStream = false,
+        )
     }
 
     // Attach Media3 MediaSession so Android 15 audio routing, Bluetooth, and AudioFocus behave identically to Cinema player
@@ -266,11 +242,7 @@ fun TikTokFeedScreen(
     }
 
     // Reusable DataSource & Extractors factories (CBR seeking enabled so unindexed/fragmented streams are seekable!)
-    val extractorsFactory = remember {
-        DefaultExtractorsFactory()
-            .setConstantBitrateSeekingEnabled(true)
-            .setConstantBitrateSeekingAlwaysEnabled(true)
-    }
+    val extractorsFactory = remember { VaultExoPlayerFactory.createExtractorsFactory() }
     val localEncFactory = remember(container) { VaultEncryptedDataSource.Factory(container.session) }
     val cloudEncFactory = remember(container) {
         VaultRemoteRangeDataSource.Factory(
@@ -282,14 +254,15 @@ fun TikTokFeedScreen(
     }
     val plainFactory = remember(context) { DefaultDataSource.Factory(context) }
 
-    // Shared playback telemetry state
+    // Shared playback telemetry state (positionMsState is passed as a lambda provider so 200ms ticks
+    // ONLY recompose the tiny bottom progress bar, NOT the entire VerticalPager!)
     var loadedVideoKey by remember { mutableStateOf<String?>(null) }
     var renderedKey by remember { mutableStateOf<String?>(null) }
     var currentVideoSize by remember { mutableStateOf(VideoSize.UNKNOWN) }
     var isBuffering by remember { mutableStateOf(false) }
     var isPausedByUser by remember { mutableStateOf(false) }
     var playbackError by remember { mutableStateOf<String?>(null) }
-    var positionMs by remember { mutableLongStateOf(0L) }
+    val positionMsState = remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var isCurrentSeekable by remember { mutableStateOf(true) }
     var hasAudioTrack by remember { mutableStateOf(true) }
@@ -431,18 +404,19 @@ fun TikTokFeedScreen(
         }
     }
 
-    // Smooth 200ms progress polling while screen is resumed (paused while scrubbing or settling a seek!)
+    // Smooth 200ms progress polling while screen is resumed (writes to isolated state holder to prevent pager recomposition!)
     LaunchedEffect(sharedPlayer, isResumed, loadedVideoKey) {
         while (isResumed) {
             val now = android.os.SystemClock.elapsedRealtime()
             if (!isScrubbingActive && now - lastSeekAtMs > 350L) {
                 val cur = sharedPlayer.currentPosition
-                if (cur >= 0L) positionMs = cur
+                if (cur >= 0L) positionMsState.longValue = cur
             }
             val dur = sharedPlayer.duration
             if (dur != C.TIME_UNSET && dur > 0L) {
-                durationMs = dur
-                isCurrentSeekable = sharedPlayer.isCurrentMediaItemSeekable || dur > 0L
+                if (durationMs != dur) durationMs = dur
+                val seekable = sharedPlayer.isCurrentMediaItemSeekable || dur > 0L
+                if (isCurrentSeekable != seekable) isCurrentSeekable = seekable
             }
             delay(200L)
         }
@@ -498,10 +472,29 @@ fun TikTokFeedScreen(
                     onDispose { onVideoEndedCallback = null }
                 }
 
-                // Switch media item on the SINGLE shared ExoPlayer cleanly whenever settled page changes
-                val activeRealIndex = Math.floorMod(pagerState.settledPage, count)
+                // Prepare as soon as currentPage changes (fires mid-snap, ~150-250ms earlier than settledPage!)
+                // while anti-flash alpha stays strictly gated on onRenderedFirstFrame for the active key.
+                val activeRealIndex = Math.floorMod(pagerState.currentPage, count)
                 val activeKey = orderedKeys[activeRealIndex]
                 val activeItem = liveByKey[activeKey]
+
+                // Pre-warm adjacent (+1 / -1) cover thumbnails into Coil RAM cache for instant swipe visuals
+                LaunchedEffect(activeRealIndex, orderedKeys) {
+                    if (count <= 1) return@LaunchedEffect
+                    val neighborIndices = listOf(
+                        Math.floorMod(activeRealIndex + 1, count),
+                        Math.floorMod(activeRealIndex - 1, count),
+                    ).distinct()
+                    neighborIndices.forEach { idx ->
+                        val neighbor = liveByKey[orderedKeys[idx]] ?: return@forEach
+                        val model = buildFeedThumbModel(neighbor, container) ?: return@forEach
+                        container.imageLoader.enqueue(
+                            ImageRequest.Builder(context)
+                                .data(model)
+                                .build()
+                        )
+                    }
+                }
 
                 LaunchedEffect(activeKey, isResumed) {
                     val target = activeItem ?: return@LaunchedEffect
@@ -523,7 +516,7 @@ fun TikTokFeedScreen(
                     hasAudioTrack = true
                     isCurrentSeekable = true
                     isScrubbingActive = false
-                    positionMs = 0L
+                    positionMsState.longValue = 0L
                     durationMs = target.durationMs
 
                     if (source == null) {
@@ -550,9 +543,8 @@ fun TikTokFeedScreen(
                     }
 
                     isBuffering = true
-                    // Stop & clear previous pipeline so DefaultAudioSink / AudioTrack resets cleanly across codecs & sample rates
-                    sharedPlayer.stop()
-                    sharedPlayer.clearMediaItems()
+                    // Directly swap MediaSource without stop()/clearMediaItems() so Media3 reuses the warm
+                    // hardware decoder across consecutive same-codec videos (cuts switch latency significantly!)
                     sharedPlayer.setAudioAttributes(mediaAudioAttrs, /* handleAudioFocus = */ true)
                     sharedPlayer.volume = if (latestIsMuted) 0f else 1f
                     sharedPlayer.setMediaSource(mediaSource, /* resetPosition = */ true)
@@ -577,7 +569,7 @@ fun TikTokFeedScreen(
                     val realIndex = Math.floorMod(virtualPage, count)
                     val itemKey = orderedKeys[realIndex]
                     val item = liveByKey[itemKey] ?: return@VerticalPager
-                    val isActivePage = pagerState.settledPage == virtualPage
+                    val isActivePage = pagerState.currentPage == virtualPage
                     val isFrameReadyForThisPage = isActivePage &&
                         renderedKey == item.key &&
                         currentVideoSize.width > 0 &&
@@ -593,7 +585,7 @@ fun TikTokFeedScreen(
                         isPausedByUser = isActivePage && isPausedByUser,
                         isBuffering = isActivePage && isBuffering && !isFrameReadyForThisPage,
                         playbackError = if (isActivePage) playbackError else null,
-                        positionMs = if (isActivePage) positionMs else 0L,
+                        positionProvider = { if (isActivePage) positionMsState.longValue else 0L },
                         durationMs = if (isActivePage && durationMs > 0L) durationMs else item.durationMs,
                         isSeekable = if (isActivePage) isCurrentSeekable else true,
                         hasAudioTrack = if (isActivePage) hasAudioTrack else true,
@@ -625,7 +617,7 @@ fun TikTokFeedScreen(
                             val safeDur = if (durationMs > 0L) durationMs else item.durationMs
                             val clamped = if (safeDur > 0L) targetMs.coerceIn(0L, safeDur) else targetMs.coerceAtLeast(0L)
                             lastSeekAtMs = android.os.SystemClock.elapsedRealtime()
-                            positionMs = clamped
+                            positionMsState.longValue = clamped
                             sharedPlayer.seekTo(clamped)
                         },
                         onTempSpeedChange = { speed ->
@@ -809,7 +801,7 @@ private fun TikTokVideoPage(
     isPausedByUser: Boolean,
     isBuffering: Boolean,
     playbackError: String?,
-    positionMs: Long,
+    positionProvider: () -> Long,
     durationMs: Long,
     isSeekable: Boolean,
     hasAudioTrack: Boolean,
@@ -921,22 +913,7 @@ private fun TikTokVideoPage(
     ) {
         // Layer 1: Cover thumbnail with matching ContentScale so first-frame crossfade has ZERO jump or flash!
         val thumbModel: Any? = remember(item.key, item.vaultEntity?.thumbVersion) {
-            val vault = item.vaultEntity
-            val seal = item.sealFile
-            when {
-                vault != null -> {
-                    val tf = container.repository.getEncryptedThumbFile(vault.id)
-                    if (tf.exists()) {
-                        VaultEncryptedImage(
-                            file = tf,
-                            mimeType = "image/jpeg",
-                            versionKey = vault.thumbVersion.toLong() * 31L + tf.lastModified(),
-                        )
-                    } else null
-                }
-                seal != null -> LocalVideoThumbnail(file = seal.file, lastModified = seal.lastModified)
-                else -> null
-            }
+            buildFeedThumbModel(item, container)
         }
         if (thumbModel != null) {
             AsyncImage(
@@ -1363,73 +1340,128 @@ private fun TikTokVideoPage(
                     Spacer(modifier = Modifier.height(2.dp))
                 }
 
-                val effectiveDuration = durationMs.coerceAtLeast(1L)
-                val canScrub = isActivePage && durationMs > 0L && isSeekable
-                val sliderValue = if (isDraggingSlider) {
-                    dragSliderFraction
-                } else {
-                    if (durationMs > 0L) (positionMs.toFloat() / effectiveDuration.toFloat()).coerceIn(0f, 1f) else 0f
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    // Dedicated Pause / Play button (single tap anywhere else toggles immersive clean screen!)
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.14f))
-                            .clickable(onClick = onTogglePause),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = if (isPausedByUser) Icons.Default.PlayArrow else Icons.Default.Pause,
-                            contentDescription = if (isPausedByUser) "播放" else "暂停",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    TikTokScrubBar(
-                        fraction = sliderValue,
-                        enabled = canScrub,
-                        isDragging = isDraggingSlider,
-                        onDragStart = { frac ->
-                            isDraggingSlider = true
-                            dragSliderFraction = frac
-                            onScrubbingChange(true)
-                        },
-                        onDragUpdate = { frac ->
-                            dragSliderFraction = frac
-                        },
-                        onDragEnd = { frac ->
-                            val targetMs = computeSeekTargetMs(frac, durationMs)
-                            isDraggingSlider = false
-                            onScrubbingChange(false)
-                            if (durationMs > 0L) {
-                                onSeekTo(targetMs)
-                            }
-                        },
-                        onDragCancel = {
-                            isDraggingSlider = false
-                            onScrubbingChange(false)
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    val shownPos = if (isDraggingSlider) computeSeekTargetMs(dragSliderFraction, durationMs) else positionMs
-                    Text(
-                        text = "${formatDuration(shownPos)} / ${formatDuration(durationMs)}",
-                        color = Color.White.copy(alpha = 0.82f),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
+                TikTokPlaybackBar(
+                    isActivePage = isActivePage,
+                    isPausedByUser = isPausedByUser,
+                    isSeekable = isSeekable,
+                    isDraggingSlider = isDraggingSlider,
+                    dragSliderFraction = dragSliderFraction,
+                    positionProvider = positionProvider,
+                    durationMs = durationMs,
+                    onTogglePause = onTogglePause,
+                    onDragStart = { frac ->
+                        isDraggingSlider = true
+                        dragSliderFraction = frac
+                        onScrubbingChange(true)
+                    },
+                    onDragUpdate = { frac ->
+                        dragSliderFraction = frac
+                    },
+                    onDragEnd = { frac ->
+                        val targetMs = computeSeekTargetMs(frac, durationMs)
+                        isDraggingSlider = false
+                        onScrubbingChange(false)
+                        if (durationMs > 0L) {
+                            onSeekTo(targetMs)
+                        }
+                    },
+                    onDragCancel = {
+                        isDraggingSlider = false
+                        onScrubbingChange(false)
+                    },
+                )
             }
         }
+    }
+}
+
+/**
+ * Isolated bottom playback bar composable so 200ms position ticks ONLY recompose this tiny row
+ * instead of recomposing the entire TikTokVideoPage & VerticalPager.
+ */
+@Composable
+private fun TikTokPlaybackBar(
+    isActivePage: Boolean,
+    isPausedByUser: Boolean,
+    isSeekable: Boolean,
+    isDraggingSlider: Boolean,
+    dragSliderFraction: Float,
+    positionProvider: () -> Long,
+    durationMs: Long,
+    onTogglePause: () -> Unit,
+    onDragStart: (Float) -> Unit,
+    onDragUpdate: (Float) -> Unit,
+    onDragEnd: (Float) -> Unit,
+    onDragCancel: () -> Unit,
+) {
+    val positionMs = positionProvider()
+    val effectiveDuration = durationMs.coerceAtLeast(1L)
+    val canScrub = isActivePage && durationMs > 0L && isSeekable
+    val sliderValue = if (isDraggingSlider) {
+        dragSliderFraction
+    } else {
+        if (durationMs > 0L) (positionMs.toFloat() / effectiveDuration.toFloat()).coerceIn(0f, 1f) else 0f
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // Dedicated Pause / Play button (single tap anywhere else toggles immersive clean screen!)
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.14f))
+                .clickable(onClick = onTogglePause),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = if (isPausedByUser) Icons.Default.PlayArrow else Icons.Default.Pause,
+                contentDescription = if (isPausedByUser) "播放" else "暂停",
+                tint = Color.White,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        TikTokScrubBar(
+            fraction = sliderValue,
+            enabled = canScrub,
+            isDragging = isDraggingSlider,
+            onDragStart = onDragStart,
+            onDragUpdate = onDragUpdate,
+            onDragEnd = onDragEnd,
+            onDragCancel = onDragCancel,
+            modifier = Modifier
+                .weight(1f)
+                .height(40.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        val shownPos = if (isDraggingSlider) computeSeekTargetMs(dragSliderFraction, durationMs) else positionMs
+        Text(
+            text = "${formatDuration(shownPos)} / ${formatDuration(durationMs)}",
+            color = Color.White.copy(alpha = 0.82f),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+private fun buildFeedThumbModel(item: UnifiedVideoItem, container: AppContainer): Any? {
+    val vault = item.vaultEntity
+    val seal = item.sealFile
+    return when {
+        vault != null -> {
+            val tf = container.repository.getEncryptedThumbFile(vault.id)
+            if (tf.exists()) {
+                VaultEncryptedImage(
+                    file = tf,
+                    mimeType = "image/jpeg",
+                    versionKey = vault.thumbVersion.toLong() * 31L + tf.lastModified(),
+                )
+            } else null
+        }
+        seal != null -> LocalVideoThumbnail(file = seal.file, lastModified = seal.lastModified)
+        else -> null
     }
 }
 
@@ -1460,12 +1492,13 @@ private suspend fun probeFallbackDurationMs(
     container: AppContainer,
 ): Long = withContext(Dispatchers.IO) {
     val retriever = MediaMetadataRetriever()
+    var encDs: VaultEncryptedMediaDataSource? = null
     try {
         when (source) {
             is VideoPlaybackSource.LocalPlainFile -> retriever.setDataSource(source.file.absolutePath)
             is VideoPlaybackSource.LocalEncrypted -> {
-                val ds = VaultEncryptedMediaDataSource(source.file, container.session)
-                retriever.setDataSource(ds)
+                encDs = VaultEncryptedMediaDataSource(source.file, container.session)
+                retriever.setDataSource(encDs)
             }
             is VideoPlaybackSource.CloudEncryptedStream -> return@withContext 0L
         }
@@ -1474,6 +1507,7 @@ private suspend fun probeFallbackDurationMs(
         0L
     } finally {
         runCatching { retriever.release() }
+        runCatching { encDs?.close() }
     }
 }
 

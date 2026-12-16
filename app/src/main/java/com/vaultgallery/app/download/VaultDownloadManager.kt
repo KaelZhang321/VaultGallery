@@ -566,12 +566,17 @@ class VaultDownloadManager(
                         addOption("--downloader", "dash,m3u8:native")
                         addOption(
                             "--downloader-args",
-                            "aria2c:-x 8 -s 8 -k 1M --file-allocation=none --summary-interval=1",
+                            "aria2c:-x 16 -s 16 -k 1M --min-split-size=1M --file-allocation=none --retry-wait=1 --max-tries=3 --summary-interval=1",
                         )
-                    } else if (settings.downloadConcurrentFragments > 1) {
-                        addOption("--concurrent-fragments", settings.downloadConcurrentFragments)
                     }
+                    // Always enable multi-threaded fragment downloads for HLS/m3u8/DASH streams
+                    // (even when aria2c handles progressive HTTPS!)
+                    val effectiveFragments = settings.downloadConcurrentFragments.coerceAtLeast(4)
+                    addOption("--concurrent-fragments", effectiveFragments)
+                    addOption("--buffer-size", "64K")
+                    addOption("--http-chunk-size", "10M")
                     addOption("-R", "2")
+                    addOption("--extractor-retries", "2")
                     addOption("--fragment-retries", "4")
                     addOption("--socket-timeout", "10")
                     addOption("-P", outputDir.absolutePath)
@@ -635,11 +640,20 @@ class VaultDownloadManager(
 
                 val beforeSnapshot = outputDir.listFiles()?.map { it.absolutePath }?.toSet().orEmpty()
 
+                var lastProgressEmitMs = 0L
+                var lastStatusWasMerging = false
                 val response = YoutubeDL.getInstance().execute(request, task.id) { progress, etaInSeconds, line ->
                     val trimmedLine = line.trim()
                     val isMerging = trimmedLine.contains("[Merger]", ignoreCase = true) ||
                         trimmedLine.contains("Merging formats", ignoreCase = true) ||
                         trimmedLine.contains("[ExtractAudio]", ignoreCase = true)
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val statusChanged = isMerging != lastStatusWasMerging
+                    if (!statusChanged && progress < 100f && now - lastProgressEmitMs < 120L) {
+                        return@execute
+                    }
+                    lastProgressEmitMs = now
+                    lastStatusWasMerging = isMerging
                     val aria2 = parseAria2Progress(trimmedLine)
                     val parsedProgress = when {
                         progress >= 0f -> (progress / 100f).coerceIn(0f, 1f)

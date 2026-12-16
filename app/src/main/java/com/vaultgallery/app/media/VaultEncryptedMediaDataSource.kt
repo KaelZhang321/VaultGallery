@@ -9,11 +9,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.RandomAccessFile
+import javax.crypto.spec.SecretKeySpec
 
 /**
  * Android [MediaDataSource] backed directly by VLT1 chunked AES-256-GCM files,
- * enabling in-memory encrypted video frame capture (screenshots) via [MediaMetadataRetriever]
- * without writing any plaintext video or image file to flash storage.
+ * enabling in-memory encrypted video frame capture (screenshots, cover picker, AI indexing)
+ * via [MediaMetadataRetriever] without writing any plaintext video or image file to flash storage.
  */
 class VaultEncryptedMediaDataSource(
     encryptedFile: File,
@@ -21,13 +22,23 @@ class VaultEncryptedMediaDataSource(
 ) : MediaDataSource() {
 
     private val raf = RandomAccessFile(encryptedFile, "r")
+    private val fileLength = raf.length()
     private val header = ChunkedAesGcmCrypto.readHeader(raf)
     private val fileKey = session.withVmk { vmk ->
         ChunkedAesGcmCrypto.deriveFileKey(vmk, header.baseNonce)
     }
+    private val keySpec = SecretKeySpec(fileKey, "AES")
+    private val cipherReadBuf = ByteArray(header.encryptedChunkSize)
 
-    private var cachedChunkIndex = -1L
-    private var cachedChunkData: ByteArray? = null
+    private val chunkCache = object : LinkedHashMap<Long, ByteArray>(CHUNK_CACHE_CAPACITY + 2, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, ByteArray>?): Boolean {
+            if (size > CHUNK_CACHE_CAPACITY) {
+                eldest?.value?.fill(0)
+                return true
+            }
+            return false
+        }
+    }
 
     override fun getSize(): Long = header.plaintextLength
 
@@ -44,13 +55,16 @@ class VaultEncryptedMediaDataSource(
             val chunkIndex = pos / header.chunkSize
             val inChunkOffset = (pos % header.chunkSize).toInt()
 
-            val plainChunk = if (chunkIndex == cachedChunkIndex && cachedChunkData != null) {
-                cachedChunkData!!
-            } else {
-                val decrypted = ChunkedAesGcmCrypto.decryptChunk(raf, header, fileKey, chunkIndex)
-                cachedChunkData?.fill(0)
-                cachedChunkData = decrypted
-                cachedChunkIndex = chunkIndex
+            val plainChunk = chunkCache[chunkIndex] ?: run {
+                val decrypted = ChunkedAesGcmCrypto.decryptChunkWithKeySpec(
+                    raf = raf,
+                    fileLength = fileLength,
+                    header = header,
+                    keySpec = keySpec,
+                    chunkIndex = chunkIndex,
+                    reusableCipherBuf = cipherReadBuf,
+                )
+                chunkCache[chunkIndex] = decrypted
                 decrypted
             }
 
@@ -68,8 +82,12 @@ class VaultEncryptedMediaDataSource(
     override fun close() {
         runCatching { raf.close() }
         fileKey.fill(0)
-        cachedChunkData?.fill(0)
-        cachedChunkData = null
+        chunkCache.values.forEach { it.fill(0) }
+        chunkCache.clear()
+    }
+
+    companion object {
+        private const val CHUNK_CACHE_CAPACITY = 4
     }
 }
 

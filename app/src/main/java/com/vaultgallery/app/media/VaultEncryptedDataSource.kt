@@ -14,11 +14,13 @@ import com.vaultgallery.app.crypto.VaultSession
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
+import javax.crypto.spec.SecretKeySpec
 
 /**
  * Zero-plaintext, O(1)-seekable Media3 DataSource backed by ChunkedAesGcmCrypto (.vlt).
- * Decrypts only the single 64 KiB chunk covering the current playback position in RAM,
- * enabling smooth scrubbing on multi-GB encrypted videos without writing plaintext to disk.
+ * Keeps a small in-RAM 8-chunk (512 KiB) LRU cache with guaranteed zeroing on eviction/close,
+ * eliminating redundant AES-256-GCM decryptions when ExoPlayer reads interleaved audio/video tracks
+ * or performs short seeks, while never writing plaintext to disk.
  */
 @UnstableApi
 class VaultEncryptedDataSource(
@@ -27,14 +29,24 @@ class VaultEncryptedDataSource(
 
     private var uri: Uri? = null
     private var raf: RandomAccessFile? = null
+    private var fileLength: Long = 0L
     private var header: VaultFileHeader? = null
     private var fileKey: ByteArray? = null
+    private var keySpec: SecretKeySpec? = null
+    private var cipherReadBuf: ByteArray? = null
     private var currentPosition: Long = 0L
     private var bytesRemaining: Long = 0L
     private var opened: Boolean = false
 
-    private var cachedChunkIndex: Long = -1L
-    private var cachedChunkData: ByteArray? = null
+    private val chunkCache = object : LinkedHashMap<Long, ByteArray>(CHUNK_CACHE_CAPACITY + 2, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, ByteArray>?): Boolean {
+            if (size > CHUNK_CACHE_CAPACITY) {
+                eldest?.value?.fill(0)
+                return true
+            }
+            return false
+        }
+    }
 
     override fun open(dataSpec: DataSpec): Long {
         uri = dataSpec.uri
@@ -50,6 +62,7 @@ class VaultEncryptedDataSource(
         try {
             val accessFile = RandomAccessFile(file, "r")
             raf = accessFile
+            fileLength = accessFile.length()
 
             val parsedHeader = ChunkedAesGcmCrypto.readHeader(accessFile)
             header = parsedHeader
@@ -58,6 +71,8 @@ class VaultEncryptedDataSource(
                 ChunkedAesGcmCrypto.deriveFileKey(vmk, parsedHeader.baseNonce)
             }
             fileKey = derivedKey
+            keySpec = SecretKeySpec(derivedKey, "AES")
+            cipherReadBuf = ByteArray(parsedHeader.encryptedChunkSize)
 
             if (dataSpec.position > parsedHeader.plaintextLength) {
                 throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
@@ -71,8 +86,7 @@ class VaultEncryptedDataSource(
                 available
             }
 
-            cachedChunkIndex = -1L
-            cachedChunkData = null
+            clearChunkCache()
             opened = true
             transferStarted(dataSpec)
             return bytesRemaining
@@ -91,22 +105,25 @@ class VaultEncryptedDataSource(
 
         val accessFile = raf ?: throw IOException("DataSource not open")
         val hdr = header ?: throw IOException("Header not loaded")
-        val key = fileKey ?: throw IOException("File key not initialized")
+        val spec = keySpec ?: throw IOException("File key not initialized")
 
         val chunkIndex = currentPosition / hdr.chunkSize
         val inChunkOffset = (currentPosition % hdr.chunkSize).toInt()
 
-        val plainChunk = if (chunkIndex == cachedChunkIndex && cachedChunkData != null) {
-            cachedChunkData!!
-        } else {
+        val plainChunk = chunkCache[chunkIndex] ?: run {
             val decrypted = try {
-                ChunkedAesGcmCrypto.decryptChunk(accessFile, hdr, key, chunkIndex)
+                ChunkedAesGcmCrypto.decryptChunkWithKeySpec(
+                    raf = accessFile,
+                    fileLength = fileLength,
+                    header = hdr,
+                    keySpec = spec,
+                    chunkIndex = chunkIndex,
+                    reusableCipherBuf = cipherReadBuf,
+                )
             } catch (e: Exception) {
                 throw IOException("Authenticated decryption failed at chunk $chunkIndex", e)
             }
-            cachedChunkData?.fill(0)
-            cachedChunkData = decrypted
-            cachedChunkIndex = chunkIndex
+            chunkCache[chunkIndex] = decrypted
             decrypted
         }
 
@@ -133,12 +150,13 @@ class VaultEncryptedDataSource(
             // ignore close error
         } finally {
             raf = null
+            fileLength = 0L
             header = null
             fileKey?.fill(0)
             fileKey = null
-            cachedChunkData?.fill(0)
-            cachedChunkData = null
-            cachedChunkIndex = -1L
+            keySpec = null
+            cipherReadBuf = null
+            clearChunkCache()
             if (opened) {
                 opened = false
                 transferEnded()
@@ -146,7 +164,16 @@ class VaultEncryptedDataSource(
         }
     }
 
+    private fun clearChunkCache() {
+        chunkCache.values.forEach { it.fill(0) }
+        chunkCache.clear()
+    }
+
     class Factory(private val session: VaultSession) : DataSource.Factory {
         override fun createDataSource(): DataSource = VaultEncryptedDataSource(session)
+    }
+
+    companion object {
+        private const val CHUNK_CACHE_CAPACITY = 8
     }
 }

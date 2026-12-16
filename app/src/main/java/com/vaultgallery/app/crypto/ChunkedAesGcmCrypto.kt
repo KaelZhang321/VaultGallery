@@ -83,8 +83,15 @@ object ChunkedAesGcmCrypto {
 
     private val secureRandom = SecureRandom()
 
+    private val threadLocalCipher: ThreadLocal<Cipher> = ThreadLocal.withInitial {
+        Cipher.getInstance("AES/GCM/NoPadding")
+    }
+    private val threadLocalMac: ThreadLocal<Mac> = ThreadLocal.withInitial {
+        Mac.getInstance("HmacSHA256")
+    }
+
     fun deriveFileKey(vmk: ByteArray, baseNonce: ByteArray): ByteArray {
-        val mac = Mac.getInstance("HmacSHA256")
+        val mac = threadLocalMac.get()!!
         mac.init(SecretKeySpec(vmk, "HmacSHA256"))
         mac.update(FILE_KEY_PREFIX)
         mac.update(baseNonce)
@@ -131,14 +138,14 @@ object ChunkedAesGcmCrypto {
                 // Write placeholder header; we patch plaintextLength at the end
                 bos.write(encodeHeader(VERSION, chunkSize, baseNonce, knownPlaintextLength ?: 0L))
 
-                val buffer = ByteArray(chunkSize)
+                var currentBuf = ByteArray(chunkSize)
                 var chunkIndex = 0L
-                var currentLen = readFully(input, buffer)
+                var currentLen = readFully(input, currentBuf)
 
                 if (currentLen == 0) {
                     // Empty file: write one empty authenticated final chunk
                     val encrypted = encryptSingleChunk(
-                        plain = buffer,
+                        plain = currentBuf,
                         len = 0,
                         keySpec = keySpec,
                         baseNonce = baseNonce,
@@ -147,16 +154,16 @@ object ChunkedAesGcmCrypto {
                     )
                     bos.write(encrypted)
                 } else {
-                    val nextBuffer = ByteArray(chunkSize)
+                    var nextBuf = ByteArray(chunkSize)
                     while (currentLen > 0) {
-                        val nextLen = readFully(input, nextBuffer)
+                        val nextLen = readFully(input, nextBuf)
                         val isFinal = nextLen == 0
 
-                        digest.update(buffer, 0, currentLen)
+                        digest.update(currentBuf, 0, currentLen)
                         totalPlainBytes += currentLen
 
                         val encrypted = encryptSingleChunk(
-                            plain = buffer,
+                            plain = currentBuf,
                             len = currentLen,
                             keySpec = keySpec,
                             baseNonce = baseNonce,
@@ -166,9 +173,10 @@ object ChunkedAesGcmCrypto {
                         bos.write(encrypted)
 
                         chunkIndex++
-                        if (!isFinal) {
-                            System.arraycopy(nextBuffer, 0, buffer, 0, nextLen)
-                        }
+                        // Zero-copy double-buffer swap (avoids 64 KiB arraycopy per chunk)
+                        val swap = currentBuf
+                        currentBuf = nextBuf
+                        nextBuf = swap
                         currentLen = nextLen
                     }
                 }
@@ -256,22 +264,36 @@ object ChunkedAesGcmCrypto {
         header: VaultFileHeader,
         fileKey: ByteArray,
         chunkIndex: Long,
+    ): ByteArray = decryptRawChunkBytes(
+        cipherBytes = cipherBytes,
+        cipherLen = cipherBytes.size,
+        header = header,
+        keySpec = SecretKeySpec(fileKey, "AES"),
+        chunkIndex = chunkIndex,
+    )
+
+    fun decryptRawChunkBytes(
+        cipherBytes: ByteArray,
+        cipherLen: Int,
+        header: VaultFileHeader,
+        keySpec: SecretKeySpec,
+        chunkIndex: Long,
     ): ByteArray {
         val totalChunks = header.totalChunks
         if (chunkIndex < 0 || chunkIndex >= totalChunks) {
             throw IOException("Chunk index out of bounds: $chunkIndex (total=$totalChunks)")
         }
         val expectedCipherLen = expectedEncryptedChunkLength(header, chunkIndex)
-        if (cipherBytes.size != expectedCipherLen) {
-            throw IOException("Chunk $chunkIndex length mismatch: expected=$expectedCipherLen actual=${cipherBytes.size}")
+        if (cipherLen != expectedCipherLen) {
+            throw IOException("Chunk $chunkIndex length mismatch: expected=$expectedCipherLen actual=$cipherLen")
         }
         val isFinal = chunkIndex == totalChunks - 1
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        val cipher = threadLocalCipher.get()!!
         val nonce = deriveChunkNonce(header.baseNonce, chunkIndex)
         val aad = buildChunkAad(chunkIndex, isFinal)
-        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(fileKey, "AES"), GCMParameterSpec(GCM_TAG_BITS, nonce))
+        cipher.init(Cipher.DECRYPT_MODE, keySpec, GCMParameterSpec(GCM_TAG_BITS, nonce))
         cipher.updateAAD(aad)
-        return cipher.doFinal(cipherBytes)
+        return cipher.doFinal(cipherBytes, 0, cipherLen)
     }
 
     fun decryptChunk(
@@ -279,33 +301,55 @@ object ChunkedAesGcmCrypto {
         header: VaultFileHeader,
         fileKey: ByteArray,
         chunkIndex: Long,
+    ): ByteArray = decryptChunkWithKeySpec(
+        raf = raf,
+        fileLength = raf.length(),
+        header = header,
+        keySpec = SecretKeySpec(fileKey, "AES"),
+        chunkIndex = chunkIndex,
+    )
+
+    fun decryptChunkWithKeySpec(
+        raf: RandomAccessFile,
+        fileLength: Long,
+        header: VaultFileHeader,
+        keySpec: SecretKeySpec,
+        chunkIndex: Long,
+        reusableCipherBuf: ByteArray? = null,
     ): ByteArray {
         val expectedCipherLen = expectedEncryptedChunkLength(header, chunkIndex)
         val fileOffset = encryptedChunkFileOffset(header, chunkIndex)
-        if (fileOffset + expectedCipherLen > raf.length()) {
+        if (fileOffset + expectedCipherLen > fileLength) {
             throw IOException("Truncated encrypted chunk $chunkIndex")
         }
 
-        val cipherBytes = ByteArray(expectedCipherLen)
+        val cipherBytes = if (reusableCipherBuf != null && reusableCipherBuf.size >= expectedCipherLen) {
+            reusableCipherBuf
+        } else {
+            ByteArray(expectedCipherLen)
+        }
         raf.seek(fileOffset)
-        raf.readFully(cipherBytes)
+        raf.readFully(cipherBytes, 0, expectedCipherLen)
 
-        return decryptRawChunkBytes(cipherBytes, header, fileKey, chunkIndex)
+        return decryptRawChunkBytes(cipherBytes, expectedCipherLen, header, keySpec, chunkIndex)
     }
 
     fun decryptToBytes(encryptedFile: File, vmk: ByteArray): ByteArray {
-        val out = ByteArrayOutputStream()
+        val out = ByteArrayOutputStream(encryptedFile.length().toInt().coerceIn(4096, 4 * 1024 * 1024))
         decryptToStream(encryptedFile, out, vmk)
         return out.toByteArray()
     }
 
     fun decryptToStream(encryptedFile: File, output: OutputStream, vmk: ByteArray) {
         RandomAccessFile(encryptedFile, "r").use { raf ->
+            val fileLength = raf.length()
             val header = readHeader(raf)
             val fileKey = deriveFileKey(vmk, header.baseNonce)
+            val keySpec = SecretKeySpec(fileKey, "AES")
+            val reusableBuf = ByteArray(header.encryptedChunkSize)
             try {
                 for (chunkIndex in 0L until header.totalChunks) {
-                    val plainChunk = decryptChunk(raf, header, fileKey, chunkIndex)
+                    val plainChunk = decryptChunkWithKeySpec(raf, fileLength, header, keySpec, chunkIndex, reusableBuf)
                     if (plainChunk.isNotEmpty()) {
                         output.write(plainChunk)
                     }
@@ -324,7 +368,7 @@ object ChunkedAesGcmCrypto {
         chunkIndex: Long,
         isFinal: Boolean,
     ): ByteArray {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        val cipher = threadLocalCipher.get()!!
         val nonce = deriveChunkNonce(baseNonce, chunkIndex)
         val aad = buildChunkAad(chunkIndex, isFinal)
         cipher.init(Cipher.ENCRYPT_MODE, keySpec, GCMParameterSpec(GCM_TAG_BITS, nonce))

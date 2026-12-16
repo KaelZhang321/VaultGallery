@@ -23,59 +23,79 @@ import java.io.File
 class AppContainer(context: Context) {
     val appContext: Context = context.applicationContext
 
+    // Core lightweight dependencies needed immediately on startup
     val session = VaultSession()
     val keyManager = VaultKeyManager(appContext, session)
-    val database = VaultDatabase.build(appContext, "vault_gallery.db")
-    val decoyDatabase = VaultDatabase.build(appContext, "vault_gallery_decoy.db")
     val preferences = VaultPreferences(appContext)
-    val repository = VaultMediaRepository(
-        context = appContext,
-        realDb = database,
-        decoyDb = decoyDatabase,
-        keyManager = keyManager,
-    )
-    val sealRepository = SealHiddenRepository(appContext)
+    val database: VaultDatabase by lazy { VaultDatabase.build(appContext, "vault_gallery.db") }
 
-    val encryptedChunkCache = EncryptedChunkCache(
-        cacheRootDir = File(keyManager.getVaultDir(), "remote_cache"),
-    )
+    // Lazily initialized subsystems to keep cold-start main-thread time minimal
+    val decoyDatabase: VaultDatabase by lazy { VaultDatabase.build(appContext, "vault_gallery_decoy.db") }
 
-    val driveAuthManager = GoogleDriveAuthManager(appContext)
-    val driveClient = GoogleDriveClient()
-    val syncManager = VaultSyncManager(
-        context = appContext,
-        authManager = driveAuthManager,
-        driveClient = driveClient,
-        keyManager = keyManager,
-        dao = database.vaultMediaDao(),
-        folderDao = database.vaultFolderDao(),
-        repository = repository,
-        preferences = preferences,
-    )
+    val repository: VaultMediaRepository by lazy {
+        VaultMediaRepository(
+            context = appContext,
+            realDb = database,
+            decoyDbProvider = { decoyDatabase },
+            keyManager = keyManager,
+        )
+    }
+    val sealRepository: SealHiddenRepository by lazy { SealHiddenRepository(appContext) }
 
-    val imageLoader: ImageLoader = createVaultImageLoader(appContext, session)
+    val encryptedChunkCache: EncryptedChunkCache by lazy {
+        EncryptedChunkCache(
+            cacheRootDir = File(keyManager.getVaultDir(), "remote_cache"),
+        )
+    }
 
-    val downloadManager = VaultDownloadManager(
-        context = appContext,
-        preferences = preferences,
-        taskDao = database.downloadTaskDao(),
-        sealRepository = sealRepository,
-        mediaRepository = repository,
-        session = session,
-        syncManager = syncManager,
-    )
+    val driveAuthManager: GoogleDriveAuthManager by lazy { GoogleDriveAuthManager(appContext) }
+    val driveClient: GoogleDriveClient by lazy { GoogleDriveClient() }
+    val syncManager: VaultSyncManager by lazy {
+        VaultSyncManager(
+            context = appContext,
+            authManager = driveAuthManager,
+            driveClient = driveClient,
+            keyManager = keyManager,
+            dao = database.vaultMediaDao(),
+            folderDao = database.vaultFolderDao(),
+            repository = repository,
+            preferences = preferences,
+        )
+    }
 
-    val localAiEngine = LocalVisualAiEngine(
-        context = appContext,
-        embeddingDao = database.mediaAiEmbeddingDao(),
-        tagDao = database.mediaAiTagDao(),
-    )
+    private val imageLoaderLazy = lazy { createVaultImageLoader(appContext, session) }
+    val imageLoader: ImageLoader by imageLoaderLazy
+
+    val downloadManager: VaultDownloadManager by lazy {
+        VaultDownloadManager(
+            context = appContext,
+            preferences = preferences,
+            taskDao = database.downloadTaskDao(),
+            sealRepository = sealRepository,
+            mediaRepository = repository,
+            session = session,
+            syncManager = syncManager,
+        )
+    }
+
+    private val localAiEngineLazy = lazy {
+        LocalVisualAiEngine(
+            context = appContext,
+            embeddingDao = database.mediaAiEmbeddingDao(),
+            tagDao = database.mediaAiTagDao(),
+        )
+    }
+    val localAiEngine: LocalVisualAiEngine by localAiEngineLazy
 
     fun lockVaultAndClearMemory() {
         session.lock()
-        imageLoader.memoryCache?.clear()
-        CoroutineScope(Dispatchers.IO).launch {
-            localAiEngine.releaseNeuralSessions()
+        if (imageLoaderLazy.isInitialized()) {
+            imageLoader.memoryCache?.clear()
+        }
+        if (localAiEngineLazy.isInitialized()) {
+            CoroutineScope(Dispatchers.IO).launch {
+                localAiEngine.releaseNeuralSessions()
+            }
         }
     }
 }

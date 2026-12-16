@@ -47,9 +47,12 @@ data class FreeSpaceSummary(
 class VaultMediaRepository(
     private val context: Context,
     private val realDb: VaultDatabase,
-    private val decoyDb: VaultDatabase,
+    private val decoyDbProvider: () -> VaultDatabase,
     private val keyManager: VaultKeyManager,
 ) {
+    private val decoyDb: VaultDatabase
+        get() = decoyDbProvider()
+
     private val dao: VaultMediaDao
         get() = if (keyManager.session.isDecoyMode) decoyDb.vaultMediaDao() else realDb.vaultMediaDao()
 

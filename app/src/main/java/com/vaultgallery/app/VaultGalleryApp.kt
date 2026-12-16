@@ -32,8 +32,12 @@ class VaultGalleryApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
-        // Pre-warm yt-dlp, FFmpeg, aria2c & cookies cache on IO thread (zero cold-start lag on QuickDownload)
-        container.downloadManager.warmUpAsync()
+        // Defer yt-dlp/FFmpeg/aria2c warm-up off the cold-start critical path so first frame renders instantly;
+        // QuickDownload or explicit downloads trigger ensureInitialized() immediately if called earlier.
+        appScope.launch(Dispatchers.IO) {
+            delay(1_500L)
+            container.downloadManager.warmUpAsync()
+        }
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStop(owner: LifecycleOwner) {

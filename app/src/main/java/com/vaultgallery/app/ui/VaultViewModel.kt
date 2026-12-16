@@ -46,6 +46,7 @@ import com.vaultgallery.app.download.WebViewCookieExtractor
 import com.vaultgallery.app.media.VideoFrameCapturer
 import com.vaultgallery.app.ui.screens.formatFileSize
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,6 +55,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -183,6 +187,7 @@ sealed interface VaultUiEvent {
     data class AskDeleteOriginalUris(val uris: List<Uri>) : VaultUiEvent
 }
 
+@OptIn(FlowPreview::class)
 class VaultViewModel(val container: AppContainer) : ViewModel() {
 
     private val _isInitialized = MutableStateFlow(container.keyManager.isVaultInitialized())
@@ -605,53 +610,64 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
     val events = _events.asSharedFlow()
 
     init {
-        // Keep encrypted LRU cache budget synchronized with preferences
+        // Keep encrypted LRU cache budget synchronized only when the cache limit preference actually changes
         viewModelScope.launch {
-            settings.collect { st ->
-                container.encryptedChunkCache.maxCacheBytes = st.remoteCacheLimitMb.toLong() * 1024L * 1024L
-            }
+            settings
+                .map { it.remoteCacheLimitMb }
+                .distinctUntilChanged()
+                .collect { limitMb ->
+                    container.encryptedChunkCache.maxCacheBytes = limitMb.toLong() * 1024L * 1024L
+                }
         }
-        // Recompute real storage & reclaimable stats whenever media, seal, or verification snapshot changes
+        // Recompute real storage & reclaimable stats with debounce and scoped dependencies
+        // so unrelated preference toggles (theme, layout, speed) never trigger disk directory walks
         viewModelScope.launch {
             combine(
                 allMedia,
                 sealScanResult,
-                settings,
+                settings.map { it.verifiedDriveFileIds }.distinctUntilChanged(),
                 _sealTmpJunkSummary,
-            ) { media, seal, st, junk ->
+            ) { media, seal, verifiedIds, junk ->
                 _libraryInitialized.value = true
-                Quad(media, seal, st, junk)
-            }.collect {
-                refreshStorageBreakdown()
+                Quad(media.size, seal?.items?.size ?: -1, verifiedIds.size, junk.totalBytes)
             }
+                .debounce(350L)
+                .collect {
+                    if (gateState.value == VaultGateState.UNLOCKED) {
+                        refreshStorageBreakdown()
+                    }
+                }
         }
-        // Load cached local video duration/resolution metadata immediately
+        // Load cached local video duration/resolution metadata immediately on IO thread
         viewModelScope.launch(Dispatchers.IO) {
             val cached = runCatching { container.database.localMediaMetaDao().getAll() }.getOrDefault(emptyList())
             _localMediaMetaMap.value = cached.associateBy { it.path }
         }
         // Auto-scan Seal directories & auto-import any background-downloaded files immediately upon real vault unlock
         viewModelScope.launch {
-            combine(gateState, vaultMode) { gate, mode -> gate to mode }.collect { (gate, mode) ->
-                if (gate == VaultGateState.UNLOCKED && mode == VaultMode.REAL) {
-                    launch(Dispatchers.IO) { container.repository.purgeExpiredTrash(30) }
-                    drainPendingBackgroundDownloadsIntoVault()
-                    refreshSealFolder()
-                    refreshSealTmpJunk()
-                    LocalAiIndexWorker.enqueueIfAllowed(container.appContext, settings.value.aiIndexOnlyCharging)
-                } else if (gate == VaultGateState.UNLOCKED && mode == VaultMode.DECOY) {
-                    launch(Dispatchers.IO) { container.repository.purgeExpiredTrash(30) }
-                    metadataIndexJob?.cancel()
-                    _rawSealScanResult.value = null
-                    _sealTmpJunkSummary.value = SealTmpJunkSummary()
-                    _duplicateGroups.value = emptyList()
-                } else {
-                    metadataIndexJob?.cancel()
-                    _rawSealScanResult.value = null
-                    _sealTmpJunkSummary.value = SealTmpJunkSummary()
-                    _duplicateGroups.value = emptyList()
+            combine(gateState, vaultMode) { gate, mode -> gate to mode }
+                .distinctUntilChanged()
+                .collect { (gate, mode) ->
+                    if (gate == VaultGateState.UNLOCKED && mode == VaultMode.REAL) {
+                        launch(Dispatchers.IO) { container.repository.purgeExpiredTrash(30) }
+                        drainPendingBackgroundDownloadsIntoVault()
+                        refreshSealFolder()
+                        refreshSealTmpJunk()
+                        refreshRemoteCacheSize()
+                        LocalAiIndexWorker.enqueueIfAllowed(container.appContext, settings.value.aiIndexOnlyCharging)
+                    } else if (gate == VaultGateState.UNLOCKED && mode == VaultMode.DECOY) {
+                        launch(Dispatchers.IO) { container.repository.purgeExpiredTrash(30) }
+                        metadataIndexJob?.cancel()
+                        _rawSealScanResult.value = null
+                        _sealTmpJunkSummary.value = SealTmpJunkSummary()
+                        _duplicateGroups.value = emptyList()
+                    } else {
+                        metadataIndexJob?.cancel()
+                        _rawSealScanResult.value = null
+                        _sealTmpJunkSummary.value = SealTmpJunkSummary()
+                        _duplicateGroups.value = emptyList()
+                    }
                 }
-            }
         }
         // Automatically refresh unified library whenever any built-in Seal download completes
         viewModelScope.launch {
@@ -667,7 +683,6 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
                 }
             }
         }
-        refreshRemoteCacheSize()
     }
 
     fun setFilter(newFilter: MediaFilter) {
