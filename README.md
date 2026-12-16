@@ -6,7 +6,8 @@
 
 *A privacy-first, zero-plaintext encrypted Android video gallery, gesture cinema player, TikTok-style vertical feed, offline SigLIP 2 semantic AI search, built-in `yt-dlp` / `aria2c` / `FFmpeg` media workbench, and multi-cloud / LAN transfer suite.*
 
-[![Version](https://img.shields.io/badge/Version-v3.1-8B7CFF.svg?style=flat-square)](https://github.com/KaelZhang321/VaultGallery)
+[![Website](https://img.shields.io/badge/Website-GitHub%20Pages-8B7CFF.svg?style=flat-square)](https://kaelzhang321.github.io/VaultGallery/)
+[![Version](https://img.shields.io/badge/Version-v3.1-7565E8.svg?style=flat-square)](https://github.com/KaelZhang321/VaultGallery)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-55C99A.svg?style=flat-square)](./LICENSE)
 [![Platform](https://img.shields.io/badge/Android-8.0%2B%20(API%2026--35)-5AC8FA.svg?style=flat-square)](https://developer.android.com/)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0%20%7C%20Compose%20%7C%20Media3-7565E8.svg?style=flat-square)](https://kotlinlang.org/)

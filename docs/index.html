@@ -1,0 +1,1112 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      document.querySelector('meta[name="color-scheme"]').content = localStorage.getItem("color-scheme") ?? "light dark";
+    } catch (_) {}
+  </script>
+  <title>VaultGallery v3.1 — 零明文加密 Android 私密影库 × 离线视觉 AI</title>
+  <meta name="description" content="VaultGallery 是一款开源 Android 端到端 AES-256-GCM 零明文加密私密影库、专业手势播放器、沉浸刷、离线 SigLIP 2 视觉 AI 搜片、内置 yt-dlp/aria2c/FFmpeg 工作台及 WebDAV/NAS 与局域网无线互传工具。">
+  <meta property="og:title" content="VaultGallery v3.1 — 零明文加密 Android 私密影库 × 离线视觉 AI">
+  <meta property="og:description" content="AES-256-GCM 零明文分块加密 · 250ms 极速起播沉浸刷 · SigLIP 2 本地搜片空降秒数 · FFmpeg 无损剪辑 · WebDAV/NAS & 局域网一次性 PIN 互传">
+  <meta property="og:image" content="https://kaelzhang321.github.io/VaultGallery/screenshots/hero-banner.png">
+  <meta property="og:type" content="website">
+  <style>
+    :root {
+      color-scheme: light dark;
+
+      &:has(> head > meta[name="color-scheme"][content="dark"]) {
+        color-scheme: dark;
+      }
+      &:has(> head > meta[name="color-scheme"][content="light"]) {
+        color-scheme: light;
+      }
+
+      /* Cinema Obsidian 2.0 (Dark) & Daylight Paper (Light) tokens synced with Theme.kt */
+      --bg: light-dark(#F5F6FA, #0B0D12);
+      --elevated: light-dark(#ECEFF5, #121722);
+      --card: light-dark(#FFFFFF, #171D29);
+      --inner: light-dark(#EEF1F8, #202838);
+      --border: light-dark(#DCE1EA, #2A3444);
+      --nav-bg: light-dark(rgba(245, 246, 250, 0.84), rgba(11, 13, 18, 0.82));
+      --text-1: light-dark(#171B25, #F4F6FA);
+      --text-2: light-dark(#525D70, #A9B2C2);
+      --text-3: light-dark(#717D91, #7D8798);
+      --accent: light-dark(#5F51D8, #8B7CFF);
+      --accent-soft: light-dark(rgba(95, 81, 216, 0.11), rgba(139, 124, 255, 0.16));
+      --accent-border: light-dark(rgba(95, 81, 216, 0.32), rgba(139, 124, 255, 0.42));
+      --info: light-dark(#0284C7, #5AC8FA);
+      --synced: light-dark(#15803D, #55C99A);
+      --warn: light-dark(#B45309, #EAB15B);
+      --danger: light-dark(#DC2626, #F06C78);
+      --shadow: light-dark(0 14px 34px rgba(15, 23, 42, 0.08), 0 18px 46px rgba(0, 0, 0, 0.52));
+      --glow-a: light-dark(rgba(95, 81, 216, 0.10), rgba(139, 124, 255, 0.19));
+      --glow-b: light-dark(rgba(14, 165, 233, 0.08), rgba(90, 200, 250, 0.11));
+      --radius-lg: 20px;
+      --radius-md: 14px;
+      --max-w: 1180px;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Inter", system-ui, sans-serif;
+      background:
+        radial-gradient(circle at 12% 0%, var(--glow-a), transparent 42%),
+        radial-gradient(circle at 88% 12%, var(--glow-b), transparent 38%),
+        var(--bg);
+      color: var(--text-1);
+      line-height: 1.6;
+      overflow-x: clip;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: inherit; text-decoration: none; }
+    img { max-width: 100%; height: auto; display: block; }
+    code, pre {
+      font-family: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+    }
+
+    .container {
+      width: min(var(--max-w), calc(100% - 32px));
+      margin-inline: auto;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    /* Non-color icon branching for 2-state theme toggle synced with <meta name="color-scheme"> */
+    .theme-icon-to-light { display: none; }
+    .theme-icon-to-dark { display: inline-flex; }
+    @media (prefers-color-scheme: dark) {
+      :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .theme-icon-to-light { display: inline-flex; }
+      :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .theme-icon-to-dark { display: none; }
+    }
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) .theme-icon-to-light { display: inline-flex; }
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) .theme-icon-to-dark { display: none; }
+
+    /* Sticky Navbar */
+    .navbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: var(--nav-bg);
+      backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-inner {
+      height: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 17px;
+      letter-spacing: -0.02em;
+    }
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #8B7CFF, #5AC8FA);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-size: 17px;
+      box-shadow: 0 6px 18px rgba(139, 124, 255, 0.35);
+    }
+    .brand-ver {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      color: var(--accent);
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text-2);
+    }
+    .nav-links a:hover { color: var(--text-1); }
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .icon-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text-1);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 16px;
+      transition: border-color 0.2s, transform 0.15s;
+    }
+    .icon-btn:hover { border-color: var(--accent); transform: translateY(-1px); }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border-radius: 12px;
+      font-size: 14px;
+      font-weight: 700;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: transform 0.16s, box-shadow 0.2s, border-color 0.2s;
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, #8B7CFF, #6D5CE7);
+      color: #fff;
+      box-shadow: 0 10px 26px rgba(117, 101, 232, 0.34);
+    }
+    .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 14px 32px rgba(117, 101, 232, 0.46); }
+    .btn-secondary {
+      background: var(--card);
+      color: var(--text-1);
+      border-color: var(--border);
+    }
+    .btn-secondary:hover { border-color: var(--accent); transform: translateY(-1px); }
+    .btn-sm { padding: 8px 14px; font-size: 13px; border-radius: 10px; }
+
+    /* Hero */
+    .hero {
+      padding: 64px 0 40px;
+      text-align: center;
+    }
+    .hero-eyebrow {
+      display: inline-flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: center;
+      gap: 6px;
+      max-width: 100%;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 20px;
+    }
+    .hero h1 {
+      margin: 0 auto;
+      max-width: 820px;
+      font-size: clamp(32px, 5vw, 56px);
+      font-weight: 900;
+      line-height: 1.14;
+      letter-spacing: -0.03em;
+    }
+    .hero-gradient {
+      background: linear-gradient(135deg, var(--accent) 10%, var(--info) 95%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .hero-sub {
+      margin: 18px auto 0;
+      max-width: 720px;
+      font-size: clamp(15px, 1.8vw, 18px);
+      color: var(--text-2);
+    }
+    .hero-cta {
+      margin-top: 28px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+    }
+    .metrics-strip {
+      margin: 34px auto 0;
+      max-width: 860px;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+    }
+    .metric-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 14px 12px;
+    }
+    .metric-val {
+      font-size: 22px;
+      font-weight: 800;
+      color: var(--text-1);
+      letter-spacing: -0.02em;
+    }
+    .metric-label {
+      font-size: 12px;
+      color: var(--text-3);
+      margin-top: 2px;
+    }
+    .hero-visual {
+      margin-top: 38px;
+      border-radius: 24px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow);
+      background: #090B10;
+    }
+
+    /* Sections */
+    section { padding: 64px 0; }
+    .sec-head {
+      max-width: 720px;
+      margin: 0 auto 36px;
+      text-align: center;
+    }
+    .sec-tag {
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 8px;
+    }
+    .sec-head h2 {
+      margin: 0;
+      font-size: clamp(24px, 3.2vw, 36px);
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    .sec-head p {
+      margin: 10px 0 0;
+      color: var(--text-2);
+      font-size: 15px;
+    }
+
+    /* Bento Features */
+    .bento-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+    }
+    .feature-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      box-shadow: var(--shadow);
+    }
+    .feature-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      display: grid;
+      place-items: center;
+      font-size: 20px;
+    }
+    .feature-card h3 {
+      margin: 2px 0 0;
+      font-size: 17px;
+      font-weight: 800;
+    }
+    .feature-card p {
+      margin: 0;
+      font-size: 14px;
+      color: var(--text-2);
+    }
+    .chip-row {
+      margin-top: auto;
+      padding-top: 6px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .chip {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--inner);
+      border: 1px solid var(--border);
+      color: var(--text-2);
+    }
+
+    /* Screenshots Gallery */
+    .shots-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 20px;
+    }
+    .shot-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 16px;
+      text-align: center;
+      box-shadow: var(--shadow);
+      cursor: pointer;
+      transition: transform 0.2s, border-color 0.2s;
+      width: 100%;
+      color: inherit;
+      font: inherit;
+    }
+    .shot-card:hover {
+      transform: translateY(-4px);
+      border-color: var(--accent);
+    }
+    .shot-frame {
+      border-radius: 20px;
+      overflow: hidden;
+      border: 3px solid var(--border);
+      background: #0B0D12;
+      aspect-ratio: 400 / 840;
+      margin: 0 auto 14px;
+      max-width: 268px;
+    }
+    .shot-frame img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .shot-title {
+      font-size: 15px;
+      font-weight: 800;
+      margin-bottom: 4px;
+    }
+    .shot-desc {
+      font-size: 13px;
+      color: var(--text-2);
+    }
+
+    /* Architecture Layer Diagram */
+    .arch-wrap {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 26px;
+      box-shadow: var(--shadow);
+      display: grid;
+      gap: 14px;
+    }
+    .arch-layer {
+      background: var(--inner);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 18px;
+    }
+    .arch-layer-title {
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      color: var(--accent);
+      margin-bottom: 10px;
+      text-transform: uppercase;
+    }
+    .arch-nodes {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+      gap: 10px;
+    }
+    .arch-node {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 11px 13px;
+    }
+    .arch-node strong {
+      display: block;
+      font-size: 13px;
+      margin-bottom: 3px;
+    }
+    .arch-node span {
+      font-size: 12px;
+      color: var(--text-2);
+    }
+
+    /* Performance Table */
+    .table-wrap {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      overflow-x: auto;
+      box-shadow: var(--shadow);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+      min-width: 640px;
+    }
+    th, td {
+      text-align: left;
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    th {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-3);
+      background: var(--inner);
+    }
+    tr:last-child td { border-bottom: none; }
+    .badge-ok {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      background: light-dark(rgba(21, 128, 61, 0.12), rgba(85, 201, 154, 0.16));
+      color: var(--synced);
+    }
+
+    /* Quickstart Code & Setup */
+    .split-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      gap: 18px;
+    }
+    .code-panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 22px;
+      box-shadow: var(--shadow);
+      min-width: 0;
+    }
+    .code-panel h3 { margin: 0 0 10px; font-size: 17px; }
+    pre {
+      margin: 12px 0 0;
+      padding: 14px 16px;
+      border-radius: 12px;
+      background: #0D1119;
+      color: #E2E8F0;
+      border: 1px solid #263042;
+      overflow-x: auto;
+      font-size: 13px;
+      line-height: 1.65;
+    }
+    .step-list {
+      margin: 12px 0 0;
+      padding-left: 18px;
+      color: var(--text-2);
+      font-size: 14px;
+      display: grid;
+      gap: 8px;
+    }
+
+    /* Native Light-Dismiss Lightbox Dialog */
+    dialog#shotDialog {
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      background: var(--card);
+      color: var(--text-1);
+      padding: 18px;
+      max-width: min(92vw, 460px);
+      width: 100%;
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.68);
+    }
+    dialog#shotDialog::backdrop {
+      background: rgba(5, 7, 12, 0.72);
+      backdrop-filter: blur(6px);
+    }
+    .dialog-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    .dialog-head h3 { margin: 0; font-size: 16px; }
+    .dialog-img-wrap {
+      border-radius: 16px;
+      overflow: hidden;
+      border: 2px solid var(--border);
+      background: #0B0D12;
+      max-height: 72vh;
+      display: flex;
+      justify-content: center;
+    }
+    .dialog-img-wrap img {
+      max-height: 72vh;
+      width: auto;
+      object-fit: contain;
+    }
+    .dialog-caption {
+      margin: 10px 0 0;
+      font-size: 13px;
+      color: var(--text-2);
+      text-align: center;
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 38px 0 48px;
+      color: var(--text-3);
+      font-size: 13px;
+    }
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+    }
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+      font-weight: 600;
+      color: var(--text-2);
+    }
+    .footer-links a:hover { color: var(--accent); }
+
+    /* Progressive-enhancement scroll reveal (compositor-only opacity + transform) */
+    @media (prefers-reduced-motion: no-preference) {
+      @supports ((animation-timeline: view()) and (animation-range: entry)) {
+        @keyframes card-reveal {
+          from {
+            opacity: 0;
+            transform: translateY(22px) scale(0.98);
+          }
+          to {
+            opacity: 1;
+            transform: translateY(0) scale(1);
+          }
+        }
+        .reveal {
+          animation: card-reveal auto linear backwards;
+          animation-timeline: view();
+          animation-range: entry 0% entry 36%;
+        }
+      }
+    }
+
+    @media (max-width: 960px) {
+      .nav-links { display: none; }
+      .bento-grid, .shots-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .split-grid { grid-template-columns: minmax(0, 1fr); }
+      .metrics-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 640px) {
+      .hero { padding-top: 36px; }
+      .bento-grid, .shots-grid, .split-grid { grid-template-columns: minmax(0, 1fr); }
+      .metric-val { font-size: 18px; }
+      .metric-label { font-size: 11px; }
+      .btn-nav-text { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <header class="navbar">
+    <div class="container nav-inner">
+      <a class="brand" href="#top">
+        <span class="brand-mark" aria-hidden="true">🔒</span>
+        <span>VaultGallery</span>
+        <span class="brand-ver">v3.1</span>
+      </a>
+      <nav class="nav-links" aria-label="主导航">
+        <a href="#features">核心特性</a>
+        <a href="#screenshots">界面预览</a>
+        <a href="#architecture">系统架构</a>
+        <a href="#performance">性能工程</a>
+        <a href="#quickstart">本地构建</a>
+      </nav>
+      <div class="nav-actions">
+        <button id="themeToggle" class="icon-btn" type="button" title="切换浅色/深色主题">
+          <span class="theme-icon-to-light" aria-hidden="true">☀️</span>
+          <span class="theme-icon-to-dark" aria-hidden="true">🌙</span>
+          <span class="sr-only theme-icon-to-light">切换到浅色主题</span>
+          <span class="sr-only theme-icon-to-dark">切换到深色主题</span>
+        </button>
+        <a class="btn btn-primary btn-sm" href="https://github.com/KaelZhang321/VaultGallery" target="_blank" rel="noopener noreferrer">
+          <span>GitHub 仓库</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero Section -->
+    <section class="hero">
+      <div class="container">
+        <div class="hero-eyebrow">🛡️ Android 8.0+ · Kotlin 2.0 · Jetpack Compose · Media3 · GNU GPL-3.0</div>
+        <h1>
+          零明文加密私密影库<br>
+          <span class="hero-gradient">× 离线视觉 AI 与媒体工作台</span>
+        </h1>
+        <p class="hero-sub">
+          专为个人高容量视频收藏打造的开源 Android 应用：AES-256-GCM 64 KiB 分块加密、250ms 极速起播沉浸刷、离线 SigLIP 2 语义搜片空降秒数、内置 yt-dlp / aria2c / FFmpeg 无损工作台，以及 WebDAV/NAS 与局域网一次性 PIN 互传。
+        </p>
+        <div class="hero-cta">
+          <a class="btn btn-primary" href="https://github.com/KaelZhang321/VaultGallery" target="_blank" rel="noopener noreferrer">
+            ⭐ 查看 GitHub 源码
+          </a>
+          <a class="btn btn-secondary" href="#screenshots">
+            📱 浏览 6 大核心界面
+          </a>
+          <a class="btn btn-secondary" href="https://github.com/KaelZhang321/VaultGallery/blob/main/docs/PRD_V3_NEXT_GEN.md" target="_blank" rel="noopener noreferrer">
+            📄 阅读 v3.0/v3.1 PRD
+          </a>
+        </div>
+
+        <div class="metrics-strip">
+          <div class="metric-card">
+            <div class="metric-val">~157 ms</div>
+            <div class="metric-label">Pixel 9 Pro XL 实测冷启动</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-val">250 ms</div>
+            <div class="metric-label">本地/加密视频起播缓冲</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-val">0 Bytes</div>
+            <div class="metric-label">播放 / 缩略图 / AI 明文落盘</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-val">15 Suites</div>
+            <div class="metric-label">加密 / AI / WebDAV / LAN 单测</div>
+          </div>
+        </div>
+
+        <div class="hero-visual">
+          <img
+            src="screenshots/hero-banner.png"
+            alt="VaultGallery v3.1 加密影库、沉浸刷、离线 AI 与多云局域网互传全景预览"
+            width="1520"
+            height="700"
+            fetchpriority="high"
+          >
+        </div>
+      </div>
+    </section>
+
+    <!-- Features Bento Grid -->
+    <section id="features">
+      <div class="container">
+        <div class="sec-head">
+          <div class="sec-tag">Core Capabilities</div>
+          <h2>六大核心能力，覆盖下载、加密、AI 检索到跨端流转</h2>
+          <p>所有敏感解密、推理与转码均在设备私有内存或临时沙箱内完成，绝不向外部服务器上传任何明文。</p>
+        </div>
+
+        <div class="bento-grid">
+          <article class="feature-card reveal">
+            <div class="feature-icon" aria-hidden="true">🔐</div>
+            <h3>零明文分块加密保险箱（VLT1）</h3>
+            <p>每文件独立派生 256-bit 密钥、64 KiB 分块 AES-256-GCM 认证加密；支持 PBKDF2 21 万次信封密钥、生物识别与后台宽限期、诱饵分库、桌面图标伪装及 30 天加密回收站。</p>
+            <div class="chip-row">
+              <span class="chip">AES-256-GCM</span>
+              <span class="chip">8-Chunk RAM LRU</span>
+              <span class="chip">FLAG_SECURE</span>
+              <span class="chip">诱饵空间</span>
+            </div>
+          </article>
+
+          <article class="feature-card reveal">
+            <div class="feature-icon" aria-hidden="true">✨</div>
+            <h3>离线 SigLIP 2 视觉 AI &amp; 相似去重</h3>
+            <p>按需下载 SHA-256 校验的 SigLIP 2 INT8 ONNX 模型（含纯 Kotlin SentencePiece 分词），支持中英文自然语言搜片并直达 Top-3 命中秒数；内置 5 帧 dHash 感知哈希去重。</p>
+            <div class="chip-row">
+              <span class="chip">SigLIP 2 768d</span>
+              <span class="chip">多时间点空降</span>
+              <span class="chip">批量标签采纳</span>
+              <span class="chip">dHash 去重</span>
+            </div>
+          </article>
+
+          <article class="feature-card reveal">
+            <div class="feature-icon" aria-hidden="true">🎬</div>
+            <h3>零闪烁沉浸刷 &amp; 影院手势播放器</h3>
+            <p>单共享 ExoPlayer + TextureView 提前预载并复用硬件解码管线；支持按标签/文件夹/AI 搜索/未看完定刷；影院模式提供 A-B 复读、时间书签、双语字幕内存挂载与音频增益。</p>
+            <div class="chip-row">
+              <span class="chip">250ms 秒开</span>
+              <span class="chip">硬解复用</span>
+              <span class="chip">A-B 复读</span>
+              <span class="chip">加密字幕 .sub</span>
+            </div>
+          </article>
+
+          <article class="feature-card reveal">
+            <div class="feature-icon" aria-hidden="true">⚡</div>
+            <h3>高速下载器 &amp; 多站点 Cookie 看板</h3>
+            <p>集成 yt-dlp（内置抖音修复版）与 aria2c 16 线程 + HLS 并发分片；支持分享秒下、剪贴板自动嗅探、多行批量粘贴、来源自动打标（#X/#抖音/#YouTube/#B站）与凭证过期预警。</p>
+            <div class="chip-row">
+              <span class="chip">aria2c 16线程</span>
+              <span class="chip">剪贴板嗅探</span>
+              <span class="chip">自动打标</span>
+              <span class="chip">Cookie 监控</span>
+            </div>
+          </article>
+
+          <article class="feature-card reveal">
+            <div class="feature-icon" aria-hidden="true">✂️</div>
+            <h3>FFmpeg 离线视频工作台</h3>
+            <p>直接复用 APK 已内置的 <code>libffmpeg.so</code>，零额外体积增量提供关键帧无损流拷贝裁剪（<code>-c copy</code>）、1080p/720p H.265/H.264 瘦身压制及 192k M4A 纯音频提取。</p>
+            <div class="chip-row">
+              <span class="chip">无损裁剪</span>
+              <span class="chip">HEVC 瘦身</span>
+              <span class="chip">提取 M4A</span>
+              <span class="chip">零包体增量</span>
+            </div>
+          </article>
+
+          <article class="feature-card reveal">
+            <div class="feature-icon" aria-hidden="true">☁️</div>
+            <h3>多云零知识备份 &amp; 局域网互传</h3>
+            <p>同时支持 Google Drive <code>appDataFolder</code> 与 WebDAV / NAS（群晖 / 飞牛 / Alist / 坚果云，Keystore 加密凭据）；内置纯 Kotlin 局域网 Wi-Fi 服务，一次性 6 位 PIN 拖拽加密入库。</p>
+            <div class="chip-row">
+              <span class="chip">WebDAV / NAS</span>
+              <span class="chip">Google Drive</span>
+              <span class="chip">6位一次性 PIN</span>
+              <span class="chip">离开即停服</span>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Screenshots -->
+    <section id="screenshots">
+      <div class="container">
+        <div class="sec-head">
+          <div class="sec-tag">Interface Gallery</div>
+          <h2>Cinema Obsidian 2.0 界面预览</h2>
+          <p>点击任意界面卡片即可查看大图（支持点击遮罩或按 Esc 键轻关闭）。全套展示图均采用隐私脱敏示例内容。</p>
+        </div>
+
+        <div class="shots-grid">
+          <button class="shot-card reveal" type="button"
+            data-src="screenshots/01-vault-library.png"
+            data-title="1. 加密影库（Library）"
+            data-desc="续播栏上滑自动收纳、双指缩放 1–4 列网格、批量追加/移除标签与文件名清洗、一键进入当前筛选沉浸刷。">
+            <div class="shot-frame">
+              <img src="screenshots/01-vault-library.png" alt="加密影库界面" width="800" height="1680" loading="lazy">
+            </div>
+            <div class="shot-title">加密影库（Library）</div>
+            <div class="shot-desc">统一聚合保险箱与隐藏目录 · 批量整理工作台</div>
+          </button>
+
+          <button class="shot-card reveal" type="button"
+            data-src="screenshots/02-tiktok-feed.png"
+            data-title="2. 沉浸刷（Vertical Feed）"
+            data-desc="单共享 ExoPlayer + TextureView 零闪烁切源，支持按 #标签 / 文件夹 / 未看完定刷、拖拽内存加密雪碧图预览与清屏纯享。">
+            <div class="shot-frame">
+              <img src="screenshots/02-tiktok-feed.png" alt="沉浸刷界面" width="800" height="1680" loading="lazy">
+            </div>
+            <div class="shot-title">沉浸刷（Vertical Feed）</div>
+            <div class="shot-desc">250ms 极速起播 · 硬解复用 · 定向连刷</div>
+          </button>
+
+          <button class="shot-card reveal" type="button"
+            data-src="screenshots/03-downloader-cookies.png"
+            data-title="3. 高速下载 & 多站点 Cookie 看板"
+            data-desc="监控 X / 抖音 / YouTube / B站 / TikTok Cookie 过期状态，支持多行链接批量入队、aria2c 16线程拉取、自动加密入库与双语字幕同步。">
+            <div class="shot-frame">
+              <img src="screenshots/03-downloader-cookies.png" alt="高速下载与 Cookie 看板" width="800" height="1680" loading="lazy">
+            </div>
+            <div class="shot-title">高速下载 &amp; Cookie 看板</div>
+            <div class="shot-desc">多站点凭证过期预警 · 自动打标 · 加密双语字幕</div>
+          </button>
+
+          <button class="shot-card reveal" type="button"
+            data-src="screenshots/04-local-ai-center.png"
+            data-title="4. 离线本地 AI 智能中心（SigLIP 2）"
+            data-desc="端侧 SigLIP 2 ONNX 768 维多语言视觉检索，命中视频提供 Top-3 独立秒数空降胶囊；建议标签支持置信度筛选与按标签一键批采纳。">
+            <div class="shot-frame">
+              <img src="screenshots/04-local-ai-center.png" alt="离线本地 AI 智能中心" width="800" height="1680" loading="lazy">
+            </div>
+            <div class="shot-title">离线本地 AI（SigLIP 2）</div>
+            <div class="shot-desc">中英语义搜片空降秒数 · 建议标签批量审核</div>
+          </button>
+
+          <button class="shot-card reveal" type="button"
+            data-src="screenshots/05-ffmpeg-toolbox.png"
+            data-title="5. 影院播放器 & FFmpeg 本地工作台"
+            data-desc="全功能手势播放器叠加零包体增量 FFmpeg 工作台：无损流拷贝裁剪、1080p/720p HEVC 瘦身压制及高码率 M4A 音频提取。">
+            <div class="shot-frame">
+              <img src="screenshots/05-ffmpeg-toolbox.png" alt="影院播放器与 FFmpeg 工作台" width="800" height="1680" loading="lazy">
+            </div>
+            <div class="shot-title">影院播放 &amp; FFmpeg 工作台</div>
+            <div class="shot-desc">双语字幕自动挂载 · 无损裁剪 · HEVC 瘦身</div>
+          </button>
+
+          <button class="shot-card reveal" type="button"
+            data-src="screenshots/06-backup-lan-transfer.png"
+            data-title="6. WebDAV/NAS 备份 & 局域网 Wi-Fi 互传"
+            data-desc="支持群晖/飞牛/Alist/坚果云零知识密文增量备份（Keystore 加密密码），以及一次性 6 位 PIN 局域网浏览器拖拽加密上传。">
+            <div class="shot-frame">
+              <img src="screenshots/06-backup-lan-transfer.png" alt="多云备份与局域网互传" width="800" height="1680" loading="lazy">
+            </div>
+            <div class="shot-title">WebDAV/NAS &amp; 局域网互传</div>
+            <div class="shot-desc">硬件加密凭据 · 6位一次性 PIN 无线入库</div>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Architecture -->
+    <section id="architecture">
+      <div class="container">
+        <div class="sec-head">
+          <div class="sec-tag">Clean Architecture</div>
+          <h2>65 个 Kotlin 源文件 · 12 个清晰解耦模块</h2>
+          <p>全链路围绕「懒加载冷启动」与「零明文落盘」设计，真库与诱饵库在 Room 数据库和文件系统层面物理隔离。</p>
+        </div>
+
+        <div class="arch-wrap reveal">
+          <div class="arch-layer">
+            <div class="arch-layer-title">UI &amp; Navigation Layer · Jetpack Compose + Material 3 (24 files)</div>
+            <div class="arch-nodes">
+              <div class="arch-node"><strong>4-Tab 统一工作区</strong><span>影库 · 沉浸刷 · 喜欢 · 下载 + 自适应 NavigationRail</span></div>
+              <div class="arch-node"><strong>手势影院播放器</strong><span>VaultGestureVideoPlayer + 内存加密字幕 + A-B 复读</span></div>
+              <div class="arch-node"><strong>智能与安全中心</strong><span>本地 AI · 去重 · 回收站 · 备份恢复 · 局域网互传</span></div>
+            </div>
+          </div>
+
+          <div class="arch-layer">
+            <div class="arch-layer-title">State &amp; Lazy DI Container · VaultViewModel + AppContainer</div>
+            <div class="arch-nodes">
+              <div class="arch-node"><strong>全量 by lazy 注入</strong><span>非首屏重型引擎延迟构造，主线程零阻塞</span></div>
+              <div class="arch-node"><strong>统一媒体编排流</strong><span>UnifiedLibrary · Scoped Feed · Clipboard Sniffer</span></div>
+              <div class="arch-node"><strong>安全门控生命周期</strong><span>后台宽限期 · 摇一摇/翻转紧急锁 · 停服清内存</span></div>
+            </div>
+          </div>
+
+          <div class="arch-layer">
+            <div class="arch-layer-title">Core Offline Engines · Zero-Plaintext Pipeline</div>
+            <div class="arch-nodes">
+              <div class="arch-node"><strong>crypto/ (4)</strong><span>VLT1 分块 AES-256-GCM · ThreadLocal Cipher · PBKDF2</span></div>
+              <div class="arch-node"><strong>media/ (8)</strong><span>VaultExoPlayerFactory · 8-Chunk LRU · FFmpeg 工具箱</span></div>
+              <div class="arch-node"><strong>ai/ (5)</strong><span>SigLIP 2 ONNX · SentencePiece · dHash · WorkManager</span></div>
+              <div class="arch-node"><strong>download/ (4)</strong><span>yt-dlp · aria2c 16线程 · Multi-Site Cookie 健康看板</span></div>
+              <div class="arch-node"><strong>cloud/ &amp; transfer/ (8)</strong><span>Google Drive · WebDAV/NAS · LAN HTTP 一次性 PIN</span></div>
+            </div>
+          </div>
+
+          <div class="arch-layer">
+            <div class="arch-layer-title">Persistence · Room v5 (WAL Mode) + DataStore + Private Encrypted Storage</div>
+            <div class="arch-nodes">
+              <div class="arch-node"><strong>Room v5 (8 张表)</strong><span>Real / Decoy 物理双库 · WAL 并发读写不阻塞</span></div>
+              <div class="arch-node"><strong>私有加密文件区</strong><span>*.vlt 密文 · *.thm 封面 · *.spr 雪碧图 · *.sub 字幕</span></div>
+              <div class="arch-node"><strong>Android Keystore</strong><span>硬件包裹 VMK 生物识别密文与 WebDAV 凭据</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Performance Benchmarks -->
+    <section id="performance">
+      <div class="container">
+        <div class="sec-head">
+          <div class="sec-tag">Performance Engineering</div>
+          <h2>面向大视频库的工程级性能调优</h2>
+          <p>针对冷启动、加密视频起播、沉浸刷切页、高刷列表滚动与多线程下载的实测级优化。</p>
+        </div>
+
+        <div class="table-wrap reveal">
+          <table>
+            <thead>
+              <tr>
+                <th>优化模块</th>
+                <th>工程改造方案</th>
+                <th>实测收益</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>冷启动速度</strong></td>
+                <td><code>AppContainer</code> 重型子系统 <code>by lazy</code> + 下载引擎延后 1.5s 预热 + Room WAL + 存储统计 350ms 防抖</td>
+                <td><span class="badge-ok">Pixel 9 Pro XL ~157 ms</span></td>
+              </tr>
+              <tr>
+                <td><strong>视频起播 &amp; 切页</strong></td>
+                <td>统一 <code>VaultExoPlayerFactory</code>（250ms 起播缓冲 + API 31+ 异步 MediaCodec）+ <code>currentPage</code> 提前切源 + 硬解复用</td>
+                <td><span class="badge-ok">首帧延迟降低 50%+</span></td>
+              </tr>
+              <tr>
+                <td><strong>密文解密吞吐</strong></td>
+                <td><code>ThreadLocal</code> Cipher/Mac 复用 + 8 块（512 KiB）RAM LRU 缓存 + 加密流水线零拷贝双缓冲交换</td>
+                <td><span class="badge-ok">消除交错轨重复解密</span></td>
+              </tr>
+              <tr>
+                <td><strong>列表与刷片流畅度</strong></td>
+                <td>Coil 直接返回 <code>BitmapDrawable</code>（消除 JPEG 双重编解码）+ <code>RGB_565</code> + 5Hz 进度栏组件隔离重组</td>
+                <td><span class="badge-ok">缩略图显存减半</span></td>
+              </tr>
+              <tr>
+                <td><strong>媒体下载速度</strong></td>
+                <td><code>aria2c</code> 16 线程分片与 HLS <code>--concurrent-fragments</code> 双开 + <code>10M</code> HTTP 分块 + 120ms UI 节流</td>
+                <td><span class="badge-ok">直连与 HLS 全面提速</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Quickstart & Cloud Setup -->
+    <section id="quickstart">
+      <div class="container">
+        <div class="sec-head">
+          <div class="sec-tag">Build &amp; Self-Host</div>
+          <h2>开箱编译与零密钥云端备份配置</h2>
+          <p>源码仓库不包含任何预置 API Key、OAuth 密钥或签名证书，克隆后即可使用 JDK 17 与 Android SDK 35 编译。</p>
+        </div>
+
+        <div class="split-grid">
+          <div class="code-panel reveal">
+            <h3>🛠️ 本地构建与单元测试</h3>
+            <p style="margin:0;font-size:14px;color:var(--text-2);">需要 JDK 17、Android SDK（compileSdk 35 / minSdk 26）。</p>
+            <pre><code>git clone https://github.com/KaelZhang321/VaultGallery.git
+cd VaultGallery
+
+# 运行全部 15 个单元测试套件
+./gradlew testDebugUnitTest
+
+# 编译 R8 混淆压缩的 Release APK
+./gradlew assembleRelease</code></pre>
+          </div>
+
+          <div class="code-panel reveal">
+            <h3>☁️ 个人多云备份（可选）</h3>
+            <ol class="step-list">
+              <li><strong>WebDAV / NAS（推荐）</strong>：进入 App「设置 → 备份与恢复」，填写群晖 / 飞牛 / Alist / 坚果云 WebDAV 地址与密码，测试连接后即可增量加密同步。</li>
+              <li><strong>Google Drive 隐秘目录</strong>：在自建 Google Cloud 项目启用 Drive API、配置 <code>drive.appdata</code> 作用域与本地签名 SHA-1，测试模式免审核即可直连。</li>
+              <li><strong>局域网 Wi-Fi 互传</strong>：手机与电脑连同一 Wi-Fi，进入「设置 → 局域网 Wi-Fi 无线互传」，电脑浏览器输入一次性 6 位 PIN 即可拖拽加密上传。</li>
+            </ol>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>
+        <strong>VaultGallery</strong> · GNU GPL v3.0 开源发布 · 仅限个人合法隐私媒体归档与技术学习研究，请妥善保管主密码。
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/KaelZhang321/VaultGallery" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/KaelZhang321/VaultGallery/blob/main/docs/PRD_V3_NEXT_GEN.md" target="_blank" rel="noopener noreferrer">PRD 文档</a>
+        <a href="https://github.com/KaelZhang321/VaultGallery/blob/main/THIRD_PARTY_LICENSES.md" target="_blank" rel="noopener noreferrer">开源许可清单</a>
+        <a href="https://github.com/KaelZhang321/VaultGallery/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">GPL-3.0</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Native light-dismiss modal dialog for full-size screenshot preview -->
+  <dialog id="shotDialog" closedby="any" aria-labelledby="shotTitle">
+    <div class="dialog-head">
+      <h3 id="shotTitle">界面预览</h3>
+      <form method="dialog">
+        <button class="icon-btn" type="submit" aria-label="关闭预览">✕</button>
+      </form>
+    </div>
+    <div class="dialog-img-wrap">
+      <img id="shotPreviewImg" src="screenshots/01-vault-library.png" alt="界面大图预览" width="800" height="1680" fetchpriority="low">
+    </div>
+    <p id="shotCaption" class="dialog-caption"></p>
+  </dialog>
+
+  <script>
+    // 1. Two-state dark/light theme toggle following modern color-scheme <meta> pattern
+    (() => {
+      const meta = document.querySelector('meta[name="color-scheme"]');
+      const toggle = document.getElementById('themeToggle');
+      const mql = window.matchMedia('(prefers-color-scheme: dark)');
+
+      const getStored = () => {
+        try { return localStorage.getItem('color-scheme'); } catch (_) { return null; }
+      };
+      const getSystem = () => (mql.matches ? 'dark' : 'light');
+
+      toggle?.addEventListener('click', () => {
+        const current = getStored() || getSystem();
+        const target = current === 'dark' ? 'light' : 'dark';
+        const sys = getSystem();
+        try {
+          if (target === sys) {
+            localStorage.removeItem('color-scheme');
+            meta.content = 'light dark';
+          } else {
+            localStorage.setItem('color-scheme', target);
+            meta.content = target;
+          }
+        } catch (_) {
+          meta.content = target;
+        }
+      });
+
+      window.addEventListener('storage', (e) => {
+        if (e.key === 'color-scheme') {
+          meta.content = e.newValue ?? 'light dark';
+        }
+      });
+    })();
+
+    // 2. Native <dialog closedby="any"> lightbox with mandatory Safari fallback
+    (() => {
+      const dialog = document.getElementById('shotDialog');
+      const titleEl = document.getElementById('shotTitle');
+      const imgEl = document.getElementById('shotPreviewImg');
+      const capEl = document.getElementById('shotCaption');
+
+      document.querySelectorAll('.shot-card').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          titleEl.textContent = btn.dataset.title || '界面预览';
+          imgEl.src = btn.dataset.src;
+          imgEl.alt = btn.dataset.title || '界面预览';
+          capEl.textContent = btn.dataset.desc || '';
+          dialog.showModal();
+        });
+      });
+
+      if (!('closedBy' in HTMLDialogElement.prototype)) {
+        dialog.addEventListener('click', (event) => {
+          if (event.target !== dialog) return;
+          const rect = dialog.getBoundingClientRect();
+          const inBox = (
+            rect.top <= event.clientY &&
+            event.clientY <= rect.top + rect.height &&
+            rect.left <= event.clientX &&
+            event.clientX <= rect.left + rect.width
+          );
+          if (!inBox) dialog.close();
+        });
+      }
+    })();
+  </script>
+</body>
+</html>
