@@ -5,6 +5,7 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
+import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -144,6 +145,10 @@ class Siglip2NeuralBackend(
                     if (!resp.isSuccessful && resp.code != 206) {
                         throw IllegalStateException("下载 ${artifact.displayLabel} 失败 (HTTP ${resp.code})")
                     }
+                    val contentType = resp.header("Content-Type").orEmpty().lowercase()
+                    if (contentType.startsWith("text/html")) {
+                        throw IllegalStateException("镜像源返回了网页而非模型文件，请切换镜像源后重试")
+                    }
                     val append = resp.code == 206 && existingBytes > 0L
                     var writtenForFile = if (append) existingBytes else 0L
                     val body = resp.body ?: throw IllegalStateException("服务器返回空响应体")
@@ -178,7 +183,12 @@ class Siglip2NeuralBackend(
                 _packState.value = _packState.value.copy(
                     versionLabel = "正在校验 ${artifact.displayLabel} SHA-256...",
                 )
-                if (!verifySha256(partFile, artifact.expectedSha256)) {
+                val actualSha = computeSha256(partFile)
+                if (!actualSha.equals(artifact.expectedSha256, ignoreCase = true)) {
+                    Log.w(
+                        TAG,
+                        "SHA-256 mismatch for ${artifact.localFileName}: size=${partFile.length()}, expected=${artifact.expectedSha256}, actual=$actualSha",
+                    )
                     partFile.delete()
                     throw IllegalStateException("${artifact.displayLabel} SHA-256 校验失败，请重试或切换镜像源")
                 }
@@ -390,7 +400,12 @@ class Siglip2NeuralBackend(
     }
 
     private fun verifySha256(file: File, expectedHex: String): Boolean {
-        if (!file.isFile) return false
+        val actual = computeSha256(file) ?: return false
+        return actual.equals(expectedHex, ignoreCase = true)
+    }
+
+    private fun computeSha256(file: File): String? {
+        if (!file.isFile) return null
         val md = MessageDigest.getInstance("SHA-256")
         FileInputStream(file).use { fis ->
             val buf = ByteArray(256 * 1024)
@@ -400,11 +415,11 @@ class Siglip2NeuralBackend(
                 md.update(buf, 0, n)
             }
         }
-        val actual = md.digest().joinToString("") { "%02x".format(it) }
-        return actual.equals(expectedHex, ignoreCase = true)
+        return md.digest().joinToString("") { "%02x".format(it) }
     }
 
     companion object {
+        private const val TAG = "Siglip2NeuralBackend"
         const val IMAGE_SIZE = 224
         const val NEURAL_DIM = 768
         private const val READY_MARKER = ".siglip2_verified"
@@ -413,14 +428,14 @@ class Siglip2NeuralBackend(
         val ARTIFACT_VISION = ModelArtifactSpec(
             remotePath = "onnx/vision_model_int8.onnx",
             localFileName = "vision_model_int8.onnx",
-            expectedSizeBytes = 94_581_555L,
+            expectedSizeBytes = 94_553_333L,
             expectedSha256 = "0dd31785a2713f1113ef2272472165c69d580473dae38d7b47568ac587795e70",
             displayLabel = "视觉编码器 (90 MB)",
         )
         val ARTIFACT_TEXT = ModelArtifactSpec(
             remotePath = "onnx/text_model_int8.onnx",
             localFileName = "text_model_int8.onnx",
-            expectedSizeBytes = 283_430_093L,
+            expectedSizeBytes = 283_438_275L,
             expectedSha256 = "3a0603d3a00c05a80a6ded4743c16aaac7b1e62cdcc7e362e7ce418659b96400",
             displayLabel = "多语言文本编码器 (270 MB)",
         )
@@ -428,7 +443,7 @@ class Siglip2NeuralBackend(
             remotePath = "tokenizer.model",
             localFileName = "tokenizer.model",
             expectedSizeBytes = 4_241_003L,
-            expectedSha256 = "61a7b147390c64585d6c3543dd6fc636906c9af3865a5548d27f31aee1d4c8e2",
+            expectedSha256 = "61a7b147390c64585d6c3543dd6fc636906c9af3865a5548f27f31aee1d4c8e2",
             displayLabel = "多语言词表 (4 MB)",
         )
 
