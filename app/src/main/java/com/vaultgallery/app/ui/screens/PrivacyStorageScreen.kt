@@ -22,6 +22,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Compare
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Lock
@@ -76,6 +78,8 @@ fun PrivacyStorageScreen(
     viewModel: VaultViewModel,
     onBack: () -> Unit,
     onOpenBackupCenter: () -> Unit,
+    onOpenTrash: () -> Unit = {},
+    onOpenDuplicates: () -> Unit = {},
 ) {
     val breakdown by viewModel.storageBreakdown.collectAsState()
     val allMedia by viewModel.allMedia.collectAsState()
@@ -366,6 +370,12 @@ fun PrivacyStorageScreen(
                             detail = "${breakdown.tmpJunkCount} 个残片（清理时自动跳过进行中任务）",
                             value = if (breakdown.isComputing) "统计中..." else formatFileSize(breakdown.tmpJunkBytes),
                         )
+                        StorageRowItem(
+                            dotColor = MaterialTheme.colorScheme.outline,
+                            label = "30 天加密回收站",
+                            detail = "${breakdown.trashedCount} 项暂存密文（可还原或清空）",
+                            value = if (breakdown.isComputing) "统计中..." else formatFileSize(breakdown.trashedBytes),
+                        )
                     }
                 }
             }
@@ -459,29 +469,61 @@ fun PrivacyStorageScreen(
 
             // 4. Quick Actions
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = onOpenBackupCenter,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(vertical = 12.dp),
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(Icons.Rounded.CloudDone, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("备份与恢复", fontSize = 13.sp)
+                        OutlinedButton(
+                            onClick = onOpenTrash,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(vertical = 12.dp),
+                        ) {
+                            Icon(Icons.Rounded.DeleteOutline, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (breakdown.trashedCount > 0) "回收站 (${breakdown.trashedCount})" else "加密回收站",
+                                fontSize = 13.sp,
+                            )
+                        }
+                        if (vaultMode == VaultMode.REAL) {
+                            OutlinedButton(
+                                onClick = onOpenDuplicates,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(vertical = 12.dp),
+                            ) {
+                                Icon(Icons.Rounded.Compare, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("相似去重", fontSize = 13.sp)
+                            }
+                        }
                     }
-                    Button(
-                        onClick = { showClearCacheConfirm = true },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(vertical = 12.dp),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(Icons.Rounded.CleaningServices, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("安全清理缓存", fontSize = 13.sp)
+                        OutlinedButton(
+                            onClick = onOpenBackupCenter,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(vertical = 12.dp),
+                        ) {
+                            Icon(Icons.Rounded.CloudDone, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("备份与恢复", fontSize = 13.sp)
+                        }
+                        Button(
+                            onClick = { showClearCacheConfirm = true },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(vertical = 12.dp),
+                        ) {
+                            Icon(Icons.Rounded.DeleteOutline, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("安全清理缓存", fontSize = 13.sp)
+                        }
                     }
                 }
             }

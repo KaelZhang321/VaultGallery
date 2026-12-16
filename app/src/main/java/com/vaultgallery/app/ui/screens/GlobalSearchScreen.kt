@@ -25,6 +25,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
@@ -65,6 +67,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.vaultgallery.app.ai.AiSemanticSearchHit
 import com.vaultgallery.app.data.MediaType
 import com.vaultgallery.app.data.SyncStatus
 import com.vaultgallery.app.ui.DurationFilter
@@ -98,16 +101,21 @@ private enum class SearchTypeFilter(val label: String) {
 @Composable
 fun GlobalSearchScreen(
     viewModel: VaultViewModel,
+    initialQuery: String = "",
     onBack: () -> Unit,
-    onOpenVaultMedia: (String) -> Unit,
+    onOpenVaultMedia: (mediaId: String, seekMs: Long) -> Unit,
     onOpenSealMedia: (String) -> Unit,
     onSelectFolderAndReturn: (String) -> Unit,
+    onOpenAiCenter: () -> Unit = {},
 ) {
     val allItems by viewModel.allUnifiedLibraryItems.collectAsState()
     val folders by viewModel.folders.collectAsState()
+    val allBookmarks by viewModel.allBookmarks.collectAsState()
+    val aiIndexedCount by viewModel.aiIndexedCount.collectAsState()
     val settings by viewModel.settings.collectAsState()
 
-    var query by remember { mutableStateOf("") }
+    var query by remember(initialQuery) { mutableStateOf(initialQuery) }
+    var aiSemanticHits by remember { mutableStateOf<List<AiSemanticSearchHit>>(emptyList()) }
     var quickFilter by remember { mutableStateOf(SearchQuickFilter.ALL) }
     var typeFilter by remember { mutableStateOf(SearchTypeFilter.ALL) }
     var durationFilter by remember { mutableStateOf(DurationFilter.ALL) }
@@ -116,10 +124,31 @@ fun GlobalSearchScreen(
 
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
-        runCatching { focusRequester.requestFocus() }
+        if (initialQuery.isBlank()) {
+            runCatching { focusRequester.requestFocus() }
+        }
     }
 
     val trimmed = query.trim()
+    val itemByKey = remember(allItems) { allItems.associateBy { it.key } }
+    val itemByVaultId = remember(allItems) {
+        allItems.mapNotNull { it.vaultEntity?.let { v -> v.id to it } }.toMap()
+    }
+
+    LaunchedEffect(trimmed, aiIndexedCount) {
+        if (trimmed.length >= 2 && aiIndexedCount > 0) {
+            viewModel.searchSemanticFrames(trimmed) { hits ->
+                aiSemanticHits = hits
+            }
+        } else {
+            aiSemanticHits = emptyList()
+        }
+    }
+
+    val matchedBookmarks = remember(allBookmarks, trimmed) {
+        if (trimmed.isEmpty()) emptyList()
+        else allBookmarks.filter { it.label.contains(trimmed, ignoreCase = true) }
+    }
     val sevenDaysAgo = remember { System.currentTimeMillis() - 7L * 24L * 3600L * 1000L }
 
     // Collect distinct tags across encrypted library
@@ -457,6 +486,8 @@ fun GlobalSearchScreen(
             } else {
                 val hasAnyResult = matchedFolders.isNotEmpty() ||
                     matchedTags.isNotEmpty() ||
+                    matchedBookmarks.isNotEmpty() ||
+                    aiSemanticHits.isNotEmpty() ||
                     matchedVideos.isNotEmpty() ||
                     matchedPhotos.isNotEmpty()
 
@@ -499,6 +530,117 @@ fun GlobalSearchScreen(
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        if (aiIndexedCount == 0 && trimmed.length >= 2) {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(onClick = onOpenAiCenter),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                                        Text(
+                                            text = "开启离线本地 AI 索引，即可用“海边/夜景/夕阳/霓虹”自然语言搜画面直达秒数 →",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (aiSemanticHits.isNotEmpty()) {
+                            item {
+                                SearchGroupHeader("✨ AI 语义画面命中（直达对应秒数）", aiSemanticHits.size)
+                            }
+                            items(aiSemanticHits, key = { "ai:${it.mediaKey}" }) { hit ->
+                                val item = itemByKey[hit.mediaKey] ?: return@items
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            if (trimmed.isNotEmpty()) viewModel.addRecentSearch(trimmed)
+                                            item.vaultEntity?.let { onOpenVaultMedia(it.id, hit.bestTimestampMs) }
+                                                ?: item.sealFile?.let { onOpenSealMedia(it.path) }
+                                        },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Text(
+                                                text = item.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = "${hit.matchedReason} · 匹配于 ${formatDuration(hit.bestTimestampMs)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (matchedBookmarks.isNotEmpty()) {
+                            item {
+                                SearchGroupHeader("精彩片段书签", matchedBookmarks.size)
+                            }
+                            items(matchedBookmarks, key = { "bm:${it.id}" }) { bm ->
+                                val parent = itemByVaultId[bm.mediaId] ?: return@items
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            if (trimmed.isNotEmpty()) viewModel.addRecentSearch(trimmed)
+                                            onOpenVaultMedia(bm.mediaId, bm.positionMs)
+                                        },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Bookmark, null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(18.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${bm.label} · ${formatDuration(bm.positionMs)}",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                            Text(
+                                                text = parent.title,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         if (matchedFolders.isNotEmpty()) {
                             item {
                                 SearchGroupHeader("文件夹", matchedFolders.size)
@@ -581,7 +723,7 @@ fun GlobalSearchScreen(
                                     item = item,
                                     onClick = {
                                         if (trimmed.isNotEmpty()) viewModel.addRecentSearch(trimmed)
-                                        item.vaultEntity?.let { onOpenVaultMedia(it.id) }
+                                        item.vaultEntity?.let { onOpenVaultMedia(it.id, -1L) }
                                             ?: item.sealFile?.let { onOpenSealMedia(it.path) }
                                     },
                                 )
@@ -597,7 +739,7 @@ fun GlobalSearchScreen(
                                     item = item,
                                     onClick = {
                                         if (trimmed.isNotEmpty()) viewModel.addRecentSearch(trimmed)
-                                        item.vaultEntity?.let { onOpenVaultMedia(it.id) }
+                                        item.vaultEntity?.let { onOpenVaultMedia(it.id, -1L) }
                                             ?: item.sealFile?.let { onOpenSealMedia(it.path) }
                                     },
                                 )

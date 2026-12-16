@@ -2,6 +2,7 @@ package com.vaultgallery.app
 
 import android.content.Context
 import coil.ImageLoader
+import com.vaultgallery.app.ai.LocalVisualAiEngine
 import com.vaultgallery.app.cloud.GoogleDriveAuthManager
 import com.vaultgallery.app.cloud.GoogleDriveClient
 import com.vaultgallery.app.cloud.VaultSyncManager
@@ -59,6 +60,12 @@ class AppContainer(context: Context) {
         mediaRepository = repository,
         session = session,
         syncManager = syncManager,
+    )
+
+    val localAiEngine = LocalVisualAiEngine(
+        context = appContext,
+        embeddingDao = database.mediaAiEmbeddingDao(),
+        tagDao = database.mediaAiTagDao(),
     )
 
     fun lockVaultAndClearMemory() {

@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import com.vaultgallery.app.AppContainer
+import com.vaultgallery.app.data.MediaBookmarkEntity
 import com.vaultgallery.app.data.MediaType
 import com.vaultgallery.app.data.SealMediaFile
 import com.vaultgallery.app.data.SubtitleBgPreset
@@ -84,6 +85,12 @@ fun MediaViewerScreen(
     encryptedThumbFile: File?,
     settings: VaultSettingsState,
     container: AppContainer,
+    initialSeekOverrideMs: Long = -1L,
+    bookmarks: List<MediaBookmarkEntity> = emptyList(),
+    onAddBookmark: ((positionMs: Long, label: String) -> Unit)? = null,
+    onDeleteBookmark: ((String) -> Unit)? = null,
+    onSetCoverFrame: ((VaultMediaEntity, Long) -> Unit)? = null,
+    onFindSimilar: ((VaultMediaEntity) -> Unit)? = null,
     onNavigateToItem: (String) -> Unit,
     onBack: () -> Unit,
     onPanicLock: () -> Unit,
@@ -144,7 +151,7 @@ fun MediaViewerScreen(
                 source = source,
                 container = container,
                 settings = settings,
-                initialPositionMs = item.lastPositionMs,
+                initialPositionMs = if (initialSeekOverrideMs >= 0L) initialSeekOverrideMs else item.lastPositionMs,
                 hasPrevious = hasPrev,
                 hasNext = hasNext,
                 queueEntries = queueEntries,
@@ -162,6 +169,15 @@ fun MediaViewerScreen(
                 onSavePosition = { pos, dur -> onSavePosition(item.id, pos, dur) },
                 onCaptureFrame = if (fileExistsLocally) {
                     { posMs -> onCaptureEncryptedFrame(item, posMs) }
+                } else null,
+                bookmarks = bookmarks,
+                onAddBookmark = onAddBookmark,
+                onDeleteBookmark = onDeleteBookmark,
+                onSetCoverFrame = if (fileExistsLocally && onSetCoverFrame != null) {
+                    { posMs -> onSetCoverFrame(item, posMs) }
+                } else null,
+                onFindSimilar = if (onFindSimilar != null) {
+                    { onFindSimilar(item) }
                 } else null,
                 onUpdateSubtitleSize = onUpdateSubtitleSize,
                 onUpdateSubtitleColor = onUpdateSubtitleColor,

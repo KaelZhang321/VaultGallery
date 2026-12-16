@@ -22,14 +22,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Cookie
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FastForward
@@ -120,6 +123,9 @@ fun SettingsScreen(
     decoyConfigured: Boolean,
     currentDisguise: AppDisguisePreset,
     onSetThemeMode: (ThemeMode) -> Unit,
+    onToggleOledPureBlack: (Boolean) -> Unit = {},
+    onToggleSwipeActions: (Boolean) -> Unit = {},
+    onToggleFeedOneHanded: (Boolean) -> Unit = {},
     onRefreshCacheSize: () -> Unit,
     onConnectOrSyncDrive: () -> Unit,
     onToggleAutoBackup: (Boolean) -> Unit,
@@ -160,6 +166,9 @@ fun SettingsScreen(
     onOpenPrivacyStorage: () -> Unit = {},
     onOpenBackupRecovery: () -> Unit = {},
     onOpenTaskCenter: () -> Unit = {},
+    onOpenTrash: () -> Unit = {},
+    onOpenDuplicates: () -> Unit = {},
+    onOpenLocalAi: () -> Unit = {},
     onBack: (() -> Unit)? = null,
     onLockClick: () -> Unit,
 ) {
@@ -251,9 +260,35 @@ fun SettingsScreen(
                         accent = colors.info,
                         onClick = onOpenTaskCenter,
                     )
+                    if (!isDecoyMode) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        SettingsCenterRow(
+                            icon = Icons.Default.AutoAwesome,
+                            title = "本地 AI 智能中心",
+                            subtitle = "100% 离线语义搜片、智能场景标签与画面找同款",
+                            accent = colors.accent,
+                            onClick = onOpenLocalAi,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        SettingsCenterRow(
+                            icon = Icons.Default.Compare,
+                            title = "智能相似去重",
+                            subtitle = "5 帧感知哈希（dHash）识别同片不同画质与裁剪副本",
+                            accent = colors.warning,
+                            onClick = onOpenDuplicates,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SettingsCenterRow(
+                        icon = Icons.Default.DeleteOutline,
+                        title = "加密回收站（30 天）",
+                        subtitle = "误删视频/照片暂存隔离区，随时一键无损还原",
+                        accent = colors.danger,
+                        onClick = onOpenTrash,
+                    )
                 }
 
-                // 1. Theme Mode Switcher (Follow System / Light / Dark)
+                // 1. Theme Mode Switcher (Follow System / Light / Dark + Pure Black OLED)
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = "外观与深浅模式",
@@ -290,6 +325,28 @@ fun SettingsScreen(
                             }
                         }
                     }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    SettingToggleRow(
+                        icon = Icons.Default.DarkMode,
+                        title = "纯黑 OLED 影院底（深色模式下生效）",
+                        subtitle = "使用 #000000 纯黑背景，夜间在 OLED 屏幕上更沉浸省电",
+                        checked = settings.oledPureBlack,
+                        onCheckedChange = onToggleOledPureBlack,
+                    )
+                    SettingToggleRow(
+                        icon = Icons.Default.SwapHoriz,
+                        title = "宽屏列表轻滑快捷操作",
+                        subtitle = "在 1 列宽屏列表右滑快速喜欢、左滑一键入库或移入回收站",
+                        checked = settings.swipeActionsEnabled,
+                        onCheckedChange = onToggleSwipeActions,
+                    )
+                    SettingToggleRow(
+                        icon = Icons.Default.TouchApp,
+                        title = "沉浸刷单手下沉模式",
+                        subtitle = "将竖屏沉浸刷右侧按钮组下沉至大拇指自然舒适区",
+                        checked = settings.feedOneHandedMode,
+                        onCheckedChange = onToggleFeedOneHanded,
+                    )
                 }
 
                 // 1. Video Player Gesture Settings (V1.1)

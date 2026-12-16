@@ -38,6 +38,7 @@ enum class GalleryLayoutMode(val label: String) {
     VIDEO_LIST("宽屏列表"),
     GRID_2("2列大图"),
     GRID_3("3列紧凑"),
+    GRID_4("4列高密"),
 }
 
 enum class ThemeMode(val label: String) {
@@ -126,9 +127,15 @@ data class VaultSettingsState(
     val downloadConcurrentFragments: Int = 4,
     val downloadUseArchive: Boolean = false,
     val downloadCustomArgs: String = "",
-    // Appearance & Panic Lock sensors
+    // Appearance, UX v2.2/v3.0 & Panic Lock sensors
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val oledPureBlack: Boolean = false,
     val layoutMode: GalleryLayoutMode = GalleryLayoutMode.VIDEO_LIST,
+    val swipeActionsEnabled: Boolean = true,
+    val livePreviewEnabled: Boolean = true,
+    val feedOneHandedMode: Boolean = false,
+    val aiIndexOnlyCharging: Boolean = true,
+    val aiModelMirror: String = "HF_MIRROR",
     val panicShakeEnabled: Boolean = false,
     val panicFlipFaceDownEnabled: Boolean = false,
 ) {
@@ -191,7 +198,13 @@ class VaultPreferences(private val context: Context) {
         val DOWNLOAD_CUSTOM_ARGS = stringPreferencesKey("download_custom_args")
         val LOCAL_PLAYBACK_PROGRESS = stringPreferencesKey("local_playback_progress_json")
         val THEME_MODE = stringPreferencesKey("app_theme_mode")
+        val OLED_PURE_BLACK = booleanPreferencesKey("oled_pure_black")
         val LAYOUT_MODE = stringPreferencesKey("gallery_layout_mode")
+        val SWIPE_ACTIONS_ENABLED = booleanPreferencesKey("swipe_actions_enabled")
+        val LIVE_PREVIEW_ENABLED = booleanPreferencesKey("live_preview_enabled")
+        val FEED_ONE_HANDED_MODE = booleanPreferencesKey("feed_one_handed_mode")
+        val AI_INDEX_ONLY_CHARGING = booleanPreferencesKey("ai_index_only_charging")
+        val AI_MODEL_MIRROR = stringPreferencesKey("ai_model_mirror")
         val PANIC_SHAKE = booleanPreferencesKey("panic_shake_enabled")
         val PANIC_FLIP = booleanPreferencesKey("panic_flip_face_down_enabled")
         val VIDEO_PLAYBACK_PREFS = stringPreferencesKey("video_playback_prefs_json")
@@ -268,7 +281,13 @@ class VaultPreferences(private val context: Context) {
             downloadUseArchive = prefs[Keys.DOWNLOAD_USE_ARCHIVE] ?: false,
             downloadCustomArgs = prefs[Keys.DOWNLOAD_CUSTOM_ARGS] ?: "",
             themeMode = theme,
+            oledPureBlack = prefs[Keys.OLED_PURE_BLACK] ?: false,
             layoutMode = layout,
+            swipeActionsEnabled = prefs[Keys.SWIPE_ACTIONS_ENABLED] ?: true,
+            livePreviewEnabled = prefs[Keys.LIVE_PREVIEW_ENABLED] ?: true,
+            feedOneHandedMode = prefs[Keys.FEED_ONE_HANDED_MODE] ?: false,
+            aiIndexOnlyCharging = prefs[Keys.AI_INDEX_ONLY_CHARGING] ?: true,
+            aiModelMirror = prefs[Keys.AI_MODEL_MIRROR] ?: "HF_MIRROR",
             panicShakeEnabled = prefs[Keys.PANIC_SHAKE] ?: false,
             panicFlipFaceDownEnabled = prefs[Keys.PANIC_FLIP] ?: false,
         )
@@ -555,8 +574,32 @@ class VaultPreferences(private val context: Context) {
         context.vaultDataStore.edit { it[Keys.THEME_MODE] = mode.name }
     }
 
+    suspend fun setOledPureBlack(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.OLED_PURE_BLACK] = enabled }
+    }
+
     suspend fun setLayoutMode(mode: GalleryLayoutMode) {
         context.vaultDataStore.edit { it[Keys.LAYOUT_MODE] = mode.name }
+    }
+
+    suspend fun setSwipeActionsEnabled(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.SWIPE_ACTIONS_ENABLED] = enabled }
+    }
+
+    suspend fun setLivePreviewEnabled(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.LIVE_PREVIEW_ENABLED] = enabled }
+    }
+
+    suspend fun setFeedOneHandedMode(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.FEED_ONE_HANDED_MODE] = enabled }
+    }
+
+    suspend fun setAiIndexOnlyCharging(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.AI_INDEX_ONLY_CHARGING] = enabled }
+    }
+
+    suspend fun setAiModelMirror(mirror: String) {
+        context.vaultDataStore.edit { it[Keys.AI_MODEL_MIRROR] = mirror }
     }
 
     suspend fun setPanicShakeEnabled(enabled: Boolean) {

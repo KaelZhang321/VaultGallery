@@ -24,6 +24,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -598,10 +600,12 @@ fun TikTokFeedScreen(
                         isMuted = isMuted,
                         shuffleMode = shuffleMode,
                         fillScreen = fillScreen,
+                        oneHandedMode = settings.feedOneHandedMode,
                         isImmersiveHidden = isImmersiveHidden,
                         baseSpeed = baseSpeed,
                         longPressSpeed = settings.longPressSpeed,
                         container = container,
+                        onSetFillScreen = onToggleFillScreen,
                         onToggleImmersive = { onImmersiveHiddenChange(!isImmersiveHidden) },
                         onTogglePause = {
                             if (sharedPlayer.isPlaying) {
@@ -812,10 +816,12 @@ private fun TikTokVideoPage(
     isMuted: Boolean,
     shuffleMode: Boolean,
     fillScreen: Boolean,
+    oneHandedMode: Boolean,
     isImmersiveHidden: Boolean,
     baseSpeed: Float,
     longPressSpeed: Float,
     container: AppContainer,
+    onSetFillScreen: (Boolean) -> Unit,
     onToggleImmersive: () -> Unit,
     onTogglePause: () -> Unit,
     onScrubbingChange: (Boolean) -> Unit,
@@ -885,16 +891,48 @@ private fun TikTokVideoPage(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(Color.Black)
+            .pointerInput(fillScreen) {
+                awaitEachGesture {
+                    var accZoom = 1f
+                    var switched = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.count { it.pressed }
+                        if (pressed >= 2 && !switched) {
+                            val z = event.calculateZoom()
+                            if (z != 1f) {
+                                accZoom *= z
+                                if (accZoom > 1.22f && !fillScreen) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSetFillScreen(true)
+                                    switched = true
+                                } else if (accZoom < 0.80f && fillScreen) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSetFillScreen(false)
+                                    switched = true
+                                }
+                            }
+                        }
+                        if (pressed == 0) break
+                    }
+                }
+            },
     ) {
         // Layer 1: Cover thumbnail with matching ContentScale so first-frame crossfade has ZERO jump or flash!
-        val thumbModel: Any? = remember(item.key) {
+        val thumbModel: Any? = remember(item.key, item.vaultEntity?.thumbVersion) {
             val vault = item.vaultEntity
             val seal = item.sealFile
             when {
                 vault != null -> {
                     val tf = container.repository.getEncryptedThumbFile(vault.id)
-                    if (tf.exists()) VaultEncryptedImage(tf, "image/jpeg") else null
+                    if (tf.exists()) {
+                        VaultEncryptedImage(
+                            file = tf,
+                            mimeType = "image/jpeg",
+                            versionKey = vault.thumbVersion.toLong() * 31L + tf.lastModified(),
+                        )
+                    } else null
                 }
                 seal != null -> LocalVideoThumbnail(file = seal.file, lastModified = seal.lastModified)
                 else -> null
@@ -1177,11 +1215,11 @@ private fun TikTokVideoPage(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
-                .padding(end = 10.dp, bottom = 124.dp),
+                .padding(end = 10.dp, bottom = if (oneHandedMode) 96.dp else 124.dp),
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(if (oneHandedMode) 9.dp else 12.dp),
             ) {
                 TikTokActionButton(
                     icon = if (item.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,

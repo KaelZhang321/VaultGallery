@@ -1,11 +1,19 @@
 package com.vaultgallery.app.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,7 +44,10 @@ import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
@@ -83,22 +94,36 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -143,6 +168,7 @@ fun VaultGridScreen(
     sortOrder: MediaSortOrder,
     durationFilter: DurationFilter = DurationFilter.ALL,
     layoutMode: GalleryLayoutMode,
+    swipeActionsEnabled: Boolean = true,
     reclaimableLocalBytes: Long,
     importProgress: ImportProgress,
     syncState: SyncProgressState,
@@ -170,6 +196,9 @@ fun VaultGridScreen(
     onSortChange: (MediaSortOrder) -> Unit,
     onDurationFilterChange: (DurationFilter) -> Unit = {},
     onCycleLayoutMode: () -> Unit,
+    onSetLayoutMode: (GalleryLayoutMode) -> Unit = { onCycleLayoutMode() },
+    onEditCover: (VaultMediaEntity) -> Unit = {},
+    onFindSimilar: (UnifiedLibraryItem) -> Unit = {},
     onImportClick: () -> Unit,
     onRefreshSeal: () -> Unit,
     onDismissSealBanner: (Int) -> Unit,
@@ -186,6 +215,7 @@ fun VaultGridScreen(
     onBatchUpdateTags: (List<VaultMediaEntity>, String) -> Unit = { _, _ -> },
     onBatchExport: (List<VaultMediaEntity>) -> Unit,
     onBatchDelete: (List<UnifiedLibraryItem>) -> Unit,
+    onBatchTrash: (List<UnifiedLibraryItem>, permanentVaultDelete: Boolean) -> Unit = { list, _ -> onBatchDelete(list) },
     onRenameItem: (UnifiedLibraryItem, String) -> Unit = { _, _ -> },
     onLockClick: () -> Unit,
 ) {
@@ -203,6 +233,63 @@ fun VaultGridScreen(
     var showTagsDialog by remember { mutableStateOf(false) }
     var sealPendingImport by remember { mutableStateOf<List<SealMediaFile>?>(null) }
     var itemPendingRename by remember { mutableStateOf<UnifiedLibraryItem?>(null) }
+    var itemPendingSingleTrash by remember { mutableStateOf<UnifiedLibraryItem?>(null) }
+    var isScrollingDown by remember { mutableStateOf(false) }
+    var scrollAccumY by remember { mutableFloatStateOf(0f) }
+    var showFabQuickMenu by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
+
+    val fabNestedScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val dy = available.y
+                if (dy < -1f) {
+                    scrollAccumY = (scrollAccumY + dy).coerceAtLeast(-80f)
+                    if (scrollAccumY < -28f) {
+                        isScrollingDown = true
+                        showFabQuickMenu = false
+                    }
+                } else if (dy > 1f) {
+                    scrollAccumY = (scrollAccumY + dy).coerceAtMost(80f)
+                    if (scrollAccumY > 18f) {
+                        isScrollingDown = false
+                    }
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
+    val pinchZoomModifier = Modifier.pointerInput(layoutMode) {
+        awaitEachGesture {
+            var accumulatedZoom = 1f
+            var triggered = false
+            while (true) {
+                val event = awaitPointerEvent()
+                val pressed = event.changes.count { it.pressed }
+                if (pressed >= 2 && !triggered) {
+                    val zoomChange = event.calculateZoom()
+                    if (zoomChange != 1f) {
+                        accumulatedZoom *= zoomChange
+                        val modes = GalleryLayoutMode.entries
+                        val curIdx = modes.indexOf(layoutMode)
+                        if (accumulatedZoom > 1.25f && curIdx > 0) {
+                            // Spread fingers -> larger cards (fewer columns)
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSetLayoutMode(modes[curIdx - 1])
+                            triggered = true
+                        } else if (accumulatedZoom < 0.78f && curIdx < modes.lastIndex) {
+                            // Pinch fingers -> denser grid (more columns)
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSetLayoutMode(modes[curIdx + 1])
+                            triggered = true
+                        }
+                    }
+                }
+                if (pressed == 0) break
+            }
+        }
+    }
 
     val inSelectionMode = selectedKeys.isNotEmpty()
     val selectedItems = remember(items, selectedKeys) {
@@ -258,10 +345,31 @@ fun VaultGridScreen(
                                 Icon(Icons.Default.Favorite, contentDescription = "喜欢", tint = colors.danger)
                             }
                             if (selectedItems.size == 1) {
+                                val single = selectedItems.first()
                                 IconButton(
-                                    onClick = { itemPendingRename = selectedItems.first() }
+                                    onClick = { itemPendingRename = single }
                                 ) {
                                     Icon(Icons.Default.Edit, contentDescription = "重命名")
+                                }
+                                if (single.vaultEntity != null && single.mediaType == MediaType.VIDEO) {
+                                    IconButton(
+                                        onClick = {
+                                            selectedKeys = emptySet()
+                                            onEditCover(single.vaultEntity)
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.PhotoLibrary, contentDescription = "调整封面", tint = colors.accent)
+                                    }
+                                }
+                                if (!isDecoyMode) {
+                                    IconButton(
+                                        onClick = {
+                                            selectedKeys = emptySet()
+                                            onFindSimilar(single)
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.AutoAwesome, contentDescription = "查找相似画面", tint = colors.info)
+                                    }
                                 }
                             }
                             if (selectedSealItems.isNotEmpty()) {
@@ -338,6 +446,7 @@ fun VaultGridScreen(
                                     GalleryLayoutMode.VIDEO_LIST -> Icons.AutoMirrored.Filled.ViewList
                                     GalleryLayoutMode.GRID_2 -> Icons.Default.GridView
                                     GalleryLayoutMode.GRID_3 -> Icons.Default.ViewComfy
+                                    GalleryLayoutMode.GRID_4 -> Icons.Default.ViewComfy
                                 }
                                 Icon(layoutIcon, contentDescription = "切换视图模式", tint = colors.accent)
                             }
@@ -365,14 +474,133 @@ fun VaultGridScreen(
             },
             floatingActionButton = {
                 if (!inSelectionMode) {
-                    ExtendedFloatingActionButton(
-                        onClick = onImportClick,
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.padding(bottom = 84.dp),
-                        icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                        text = { Text("导入", fontWeight = FontWeight.SemiBold) },
+                    val fabAlpha by animateFloatAsState(
+                        targetValue = if (isScrollingDown && !showFabQuickMenu) 0.28f else 0.92f,
+                        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f),
+                        label = "fabAlpha",
                     )
+                    val fabScale by animateFloatAsState(
+                        targetValue = if (isScrollingDown && !showFabQuickMenu) 0.78f else 1f,
+                        animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
+                        label = "fabScale",
+                    )
+
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(bottom = 84.dp),
+                    ) {
+                        AnimatedVisibility(
+                            visible = showFabQuickMenu,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = colors.cardSurface,
+                                    border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.35f)),
+                                    shadowElevation = 4.dp,
+                                    modifier = Modifier.clickable {
+                                        showFabQuickMenu = false
+                                        onImportClick()
+                                    },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(Icons.Default.PhotoLibrary, null, tint = colors.accent, modifier = Modifier.size(16.dp))
+                                        Text("从相册加密导入", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                    }
+                                }
+                                if (!isDecoyMode) {
+                                    Surface(
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = colors.cardSurface,
+                                        border = BorderStroke(1.dp, colors.info.copy(alpha = 0.35f)),
+                                        shadowElevation = 4.dp,
+                                        modifier = Modifier.clickable {
+                                            showFabQuickMenu = false
+                                            onOpenDownloads()
+                                        },
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Icon(Icons.Default.Download, null, tint = colors.info, modifier = Modifier.size(16.dp))
+                                            Text("粘贴链接下载", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = colors.cardSurface,
+                                        border = BorderStroke(1.dp, colors.cardBorder),
+                                        shadowElevation = 4.dp,
+                                        modifier = Modifier.clickable {
+                                            showFabQuickMenu = false
+                                            onRefreshSeal()
+                                        },
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Icon(Icons.Default.Refresh, null, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                                            Text("扫描本地目录", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Compact 48dp touch-target glass import button (shrinks & fades to 0.28 on scroll down)
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .combinedClickable(
+                                    onClick = {
+                                        if (showFabQuickMenu) {
+                                            showFabQuickMenu = false
+                                        } else {
+                                            onImportClick()
+                                        }
+                                    },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        showFabQuickMenu = !showFabQuickMenu
+                                    },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                shadowElevation = if (isScrollingDown) 0.dp else 5.dp,
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .scale(fabScale)
+                                    .alpha(fabAlpha),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (showFabQuickMenu) Icons.Default.Close else Icons.Default.Add,
+                                        contentDescription = "导入媒体（长按展开快捷菜单）",
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             },
         ) { innerPadding ->
@@ -380,6 +608,7 @@ fun VaultGridScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .nestedScroll(fabNestedScrollConnection)
             ) {
                 // Expandable Instant Search Field
                 if (showSearchBar) {
@@ -585,7 +814,9 @@ fun VaultGridScreen(
                     LazyColumn(
                         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 156.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(pinchZoomModifier),
                     ) {
                         // Continue Watching scrolls away smoothly as user scrolls up!
                         if (showContinueWatchingHeader) {
@@ -616,40 +847,116 @@ fun VaultGridScreen(
                             )
                             val vault = item.vaultEntity
                             val seal = item.sealFile
-                            if (vault != null) {
-                                VaultVideoListCard(
-                                    item = vault,
-                                    isSelected = isSelected,
-                                    isDecoyMode = isDecoyMode,
-                                    thumbFile = thumbFileFor(vault.id),
-                                    imageLoader = imageLoader,
-                                    onToggleFavorite = { onToggleSingleFavorite(item) },
-                                    modifier = clickMod,
+
+                            val cardContent: @Composable () -> Unit = {
+                                if (vault != null) {
+                                    VaultVideoListCard(
+                                        item = vault,
+                                        isSelected = isSelected,
+                                        isDecoyMode = isDecoyMode,
+                                        thumbFile = thumbFileFor(vault.id),
+                                        imageLoader = imageLoader,
+                                        onToggleFavorite = { onToggleSingleFavorite(item) },
+                                        modifier = clickMod,
+                                    )
+                                } else if (seal != null) {
+                                    SealUnifiedListCard(
+                                        item = seal,
+                                        lastPositionMs = item.lastPositionMs,
+                                        durationMs = item.durationMs,
+                                        isSelected = isSelected,
+                                        imageLoader = imageLoader,
+                                        onToggleFavorite = { onToggleSingleFavorite(item) },
+                                        onQuickImport = { sealPendingImport = listOf(seal) },
+                                        modifier = clickMod,
+                                    )
+                                }
+                            }
+
+                            if (swipeActionsEnabled && !inSelectionMode) {
+                                val dismissState = rememberSwipeToDismissBoxState(
+                                    confirmValueChange = { value ->
+                                        when (value) {
+                                            SwipeToDismissBoxValue.StartToEnd -> {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onToggleSingleFavorite(item)
+                                                false // Snap back cleanly after toggling favorite
+                                            }
+                                            SwipeToDismissBoxValue.EndToStart -> {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                if (seal != null) {
+                                                    sealPendingImport = listOf(seal)
+                                                } else {
+                                                    itemPendingSingleTrash = item
+                                                }
+                                                false // Never silently delete; prompt or import
+                                            }
+                                            SwipeToDismissBoxValue.Settled -> false
+                                        }
+                                    },
                                 )
-                            } else if (seal != null) {
-                                SealUnifiedListCard(
-                                    item = seal,
-                                    lastPositionMs = item.lastPositionMs,
-                                    durationMs = item.durationMs,
-                                    isSelected = isSelected,
-                                    imageLoader = imageLoader,
-                                    onToggleFavorite = { onToggleSingleFavorite(item) },
-                                    onQuickImport = { sealPendingImport = listOf(seal) },
-                                    modifier = clickMod,
+                                SwipeToDismissBox(
+                                    state = dismissState,
+                                    backgroundContent = {
+                                        val isFavSwipe = dismissState.targetValue == SwipeToDismissBoxValue.StartToEnd
+                                        val bgColor = when {
+                                            isFavSwipe -> colors.danger.copy(alpha = 0.16f)
+                                            seal != null -> colors.accent.copy(alpha = 0.16f)
+                                            else -> colors.warning.copy(alpha = 0.16f)
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(bgColor)
+                                                .padding(horizontal = 20.dp),
+                                            contentAlignment = if (isFavSwipe) Alignment.CenterStart else Alignment.CenterEnd,
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                if (isFavSwipe) {
+                                                    Icon(Icons.Default.Favorite, null, tint = colors.danger)
+                                                    Text(if (item.isFavorite) "取消喜欢" else "喜欢", color = colors.danger, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                                } else if (seal != null) {
+                                                    Text("加密入库", color = colors.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                                    Icon(Icons.Default.EnhancedEncryption, null, tint = colors.accent)
+                                                } else {
+                                                    Text("移入回收站", color = colors.warning, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                                    Icon(Icons.Default.Delete, null, tint = colors.warning)
+                                                }
+                                            }
+                                        }
+                                    },
+                                    content = { cardContent() },
                                 )
+                            } else {
+                                cardContent()
                             }
                         }
                     }
                 } else {
-                    val columns = if (layoutMode == GalleryLayoutMode.GRID_2) GridCells.Fixed(2) else GridCells.Fixed(3)
-                    val cardAspect = if (layoutMode == GalleryLayoutMode.GRID_2) 1.45f else 1.0f
+                    val columns = when (layoutMode) {
+                        GalleryLayoutMode.GRID_2 -> GridCells.Fixed(2)
+                        GalleryLayoutMode.GRID_3 -> GridCells.Fixed(3)
+                        GalleryLayoutMode.GRID_4 -> GridCells.Fixed(4)
+                        else -> GridCells.Fixed(3)
+                    }
+                    val cardAspect = when (layoutMode) {
+                        GalleryLayoutMode.GRID_2 -> 1.45f
+                        GalleryLayoutMode.GRID_4 -> 0.85f
+                        else -> 1.0f
+                    }
 
                     LazyVerticalGrid(
                         columns = columns,
                         contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 156.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.spacedBy(if (layoutMode == GalleryLayoutMode.GRID_4) 4.dp else 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (layoutMode == GalleryLayoutMode.GRID_4) 4.dp else 8.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(pinchZoomModifier),
                     ) {
                         // Continue Watching spans full grid width and scrolls out cleanly on scroll up!
                         if (showContinueWatchingHeader) {
@@ -905,26 +1212,82 @@ fun VaultGridScreen(
     }
 
     if (showDeleteConfirm) {
+        var wipeImmediately by remember { mutableStateOf(false) }
         val totalSelectedBytes = remember(selectedItems) { selectedItems.sumOf { it.sizeBytes } }
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = colors.cardSurface,
+            title = {
+                Text(
+                    if (wipeImmediately || selectedVaultItems.isEmpty()) "彻底删除选中的 ${selectedItems.size} 项？"
+                    else "移入 30 天加密回收站（${selectedItems.size} 项）？",
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = buildString {
+                            append("共占用 ${formatFileSize(totalSelectedBytes)}。\n")
+                            if (selectedVaultItems.isNotEmpty()) {
+                                append(
+                                    if (wipeImmediately) "• 将立即永久删除 ${selectedVaultItems.size} 个加密保险箱文件（不可恢复）\n"
+                                    else "• ${selectedVaultItems.size} 个加密文件将移入加密回收站保留 30 天，可随时无损还原\n"
+                                )
+                            }
+                            if (selectedSealItems.isNotEmpty()) {
+                                append("• ${selectedSealItems.size} 个本地目录明文文件将从磁盘移除")
+                            }
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                    if (selectedVaultItems.isNotEmpty()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { wipeImmediately = !wipeImmediately },
+                        ) {
+                            Checkbox(checked = wipeImmediately, onCheckedChange = { wipeImmediately = it })
+                            Text("跳过回收站，立即彻底销毁", fontSize = 12.sp, color = colors.danger)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onBatchTrash(selectedItems, wipeImmediately)
+                        selectedKeys = emptySet()
+                    }
+                ) {
+                    Text(
+                        if (wipeImmediately || selectedVaultItems.isEmpty()) "彻底删除" else "移入回收站",
+                        color = if (wipeImmediately || selectedVaultItems.isEmpty()) colors.danger else colors.warning,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("取消") }
+            },
+        )
+    }
+
+    val singleTrash = itemPendingSingleTrash
+    if (singleTrash != null) {
         DestructiveConfirmDialog(
-            title = "彻底删除选中的 ${selectedItems.size} 项？",
-            message = buildString {
-                append("共占用 ${formatFileSize(totalSelectedBytes)}。\n\n")
-                if (selectedVaultItems.isNotEmpty()) {
-                    append("• 将永久删除 ${selectedVaultItems.size} 个加密保险箱文件（同步后云端副本也将清理）\n")
-                }
-                if (selectedSealItems.isNotEmpty()) {
-                    append("• 将永久删除 ${selectedSealItems.size} 个本地目录磁盘文件\n")
-                }
-                append("此操作不可撤销。")
-            },
-            confirmLabel = "彻底删除",
+            title = "移入加密回收站？",
+            message = "「${singleTrash.title}」（${formatFileSize(singleTrash.sizeBytes)}）将移入加密回收站。\n\n保留 30 天内可随时在「安全与存储中心 → 加密回收站」无损还原。",
+            confirmLabel = "移入回收站",
             onConfirm = {
-                showDeleteConfirm = false
-                onBatchDelete(selectedItems)
-                selectedKeys = emptySet()
+                itemPendingSingleTrash = null
+                onBatchTrash(listOf(singleTrash), false)
             },
-            onDismiss = { showDeleteConfirm = false },
+            onDismiss = { itemPendingSingleTrash = null },
         )
     }
 
@@ -1304,7 +1667,12 @@ private fun ContinueWatchingCard(
                         when {
                             vault != null -> {
                                 val tf = thumbFileFor(vault.id)
-                                if (tf.exists()) VaultEncryptedImage(file = tf) else null
+                                if (tf.exists()) {
+                                    VaultEncryptedImage(
+                                        file = tf,
+                                        versionKey = vault.thumbVersion.toLong() * 31L + tf.lastModified(),
+                                    )
+                                } else null
                             }
                             seal != null -> LocalVideoThumbnail(file = seal.file, lastModified = seal.lastModified)
                             else -> null
@@ -1486,7 +1854,10 @@ private fun VaultVideoListCard(
             ) {
                 if (thumbFile.exists()) {
                     AsyncImage(
-                        model = VaultEncryptedImage(file = thumbFile),
+                        model = VaultEncryptedImage(
+                            file = thumbFile,
+                            versionKey = item.thumbVersion.toLong() * 31L + thumbFile.lastModified(),
+                        ),
                         imageLoader = imageLoader,
                         contentDescription = item.originalName,
                         contentScale = ContentScale.Crop,
@@ -1676,7 +2047,10 @@ private fun VaultMediaTile(
     ) {
         if (thumbFile.exists()) {
             AsyncImage(
-                model = VaultEncryptedImage(file = thumbFile),
+                model = VaultEncryptedImage(
+                            file = thumbFile,
+                            versionKey = item.thumbVersion.toLong() * 31L + thumbFile.lastModified(),
+                        ),
                 imageLoader = imageLoader,
                 contentDescription = item.originalName,
                 contentScale = ContentScale.Crop,

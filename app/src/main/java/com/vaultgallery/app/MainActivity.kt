@@ -22,12 +22,25 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
@@ -64,9 +77,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.vaultgallery.app.ai.AiSemanticSearchHit
 import com.vaultgallery.app.crypto.VaultMode
 import com.vaultgallery.app.data.ThemeMode
 import com.vaultgallery.app.data.UnlockMethod
+import com.vaultgallery.app.data.VaultMediaEntity
 import com.vaultgallery.app.security.AppIconDisguiseManager
 import com.vaultgallery.app.security.PanicLockSensorMonitor
 import com.vaultgallery.app.ui.DriveAuthAction
@@ -76,9 +91,12 @@ import com.vaultgallery.app.ui.VaultUiEvent
 import com.vaultgallery.app.ui.VaultViewModel
 import com.vaultgallery.app.ui.screens.BackupRecoveryScreen
 import com.vaultgallery.app.ui.screens.CookieWebViewScreen
+import com.vaultgallery.app.ui.screens.CoverPickerSheet
 import com.vaultgallery.app.ui.screens.DownloadScreen
+import com.vaultgallery.app.ui.screens.DuplicateCleanerScreen
 import com.vaultgallery.app.ui.screens.FavoritesScreen
 import com.vaultgallery.app.ui.screens.GlobalSearchScreen
+import com.vaultgallery.app.ui.screens.LocalAiCenterScreen
 import com.vaultgallery.app.ui.screens.LockScreen
 import com.vaultgallery.app.ui.screens.MediaViewerScreen
 import com.vaultgallery.app.ui.screens.PrivacyStorageScreen
@@ -87,6 +105,7 @@ import com.vaultgallery.app.ui.screens.SettingsScreen
 import com.vaultgallery.app.ui.screens.SetupRestoreScreen
 import com.vaultgallery.app.ui.screens.TaskCenterScreen
 import com.vaultgallery.app.ui.screens.TikTokFeedScreen
+import com.vaultgallery.app.ui.screens.TrashScreen
 import com.vaultgallery.app.ui.screens.VaultGridScreen
 import com.vaultgallery.app.ui.theme.AdaptiveNavRail
 import com.vaultgallery.app.ui.theme.DockDestination
@@ -174,7 +193,10 @@ class MainActivity : FragmentActivity() {
                 controller.isAppearanceLightNavigationBars = !useDarkTheme
             }
 
-            VaultGalleryTheme(themeMode = settings.themeMode) {
+            VaultGalleryTheme(
+                themeMode = settings.themeMode,
+                oledPureBlack = settings.oledPureBlack,
+            ) {
                 val gateState by viewModel.gateState.collectAsStateWithLifecycle()
                 val vaultMode by viewModel.vaultMode.collectAsStateWithLifecycle()
                 val unifiedContinueWatching by viewModel.unifiedContinueWatching.collectAsStateWithLifecycle()
@@ -415,8 +437,9 @@ class MainActivity : FragmentActivity() {
                             }
                         }
 
-                        fun openSearchPage() {
-                            navController.navigate("search") {
+                        fun openSearchPage(initialQuery: String = "") {
+                            val encoded = Uri.encode(initialQuery)
+                            navController.navigate("search?q=$encoded") {
                                 launchSingleTop = true
                             }
                         }
@@ -430,6 +453,39 @@ class MainActivity : FragmentActivity() {
                         fun openBackupRecoveryPage() {
                             navController.navigate("backup_recovery") {
                                 launchSingleTop = true
+                            }
+                        }
+
+                        fun openTrashPage() {
+                            navController.navigate("trash") {
+                                launchSingleTop = true
+                            }
+                        }
+
+                        fun openDuplicatesPage() {
+                            navController.navigate("duplicates") {
+                                launchSingleTop = true
+                            }
+                        }
+
+                        fun openLocalAiPage() {
+                            navController.navigate("local_ai") {
+                                launchSingleTop = true
+                            }
+                        }
+
+                        var coverPickerTarget by remember { mutableStateOf<VaultMediaEntity?>(null) }
+                        var similarHitsDialog by remember { mutableStateOf<List<AiSemanticSearchHit>?>(null) }
+
+                        fun launchFindSimilar(mediaKey: String) {
+                            viewModel.findSimilarMedia(mediaKey) { hits ->
+                                if (hits.isEmpty()) {
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar("暂未找到相似画面（可先前往「本地 AI 智能中心」完成离线索引）")
+                                    }
+                                } else {
+                                    similarHitsDialog = hits
+                                }
                             }
                         }
 
@@ -484,6 +540,7 @@ class MainActivity : FragmentActivity() {
                                                 sortOrder = sortOrder,
                                                 durationFilter = durationFilter,
                                                 layoutMode = settings.layoutMode,
+                                                swipeActionsEnabled = settings.swipeActionsEnabled,
                                                 reclaimableLocalBytes = reclaimableLocalBytes,
                                                 importProgress = importProgress,
                                                 syncState = syncState,
@@ -513,6 +570,9 @@ class MainActivity : FragmentActivity() {
                                                 onSortChange = { viewModel.setSortOrder(it) },
                                                 onDurationFilterChange = { viewModel.setDurationFilter(it) },
                                             onCycleLayoutMode = { viewModel.cycleLayoutMode() },
+                                            onSetLayoutMode = { viewModel.setLayoutMode(it) },
+                                            onEditCover = { entity -> coverPickerTarget = entity },
+                                            onFindSimilar = { item -> launchFindSimilar(item.key) },
                                             onImportClick = { launchPhotoPicker() },
                                             onRefreshSeal = { viewModel.refreshSealFolder() },
                                             onDismissSealBanner = { count -> viewModel.dismissSealBanner(count) },
@@ -542,6 +602,7 @@ class MainActivity : FragmentActivity() {
                                             },
                                             onBatchExport = { viewModel.exportMedia(it) },
                                             onBatchDelete = { viewModel.deleteUnifiedItems(it) },
+                                            onBatchTrash = { list, perm -> viewModel.moveUnifiedItemsToTrash(list, perm) },
                                             onRenameItem = { item, newName -> viewModel.renameUnifiedItem(item, newName) },
                                             onLockClick = { viewModel.lockVault() },
                                         )
@@ -676,14 +737,25 @@ class MainActivity : FragmentActivity() {
                                     }
 
                                     composable(
-                                        route = "viewer/{mediaId}",
-                                        arguments = listOf(navArgument("mediaId") { type = NavType.StringType }),
+                                        route = "viewer/{mediaId}?seekMs={seekMs}",
+                                        arguments = listOf(
+                                            navArgument("mediaId") { type = NavType.StringType },
+                                            navArgument("seekMs") {
+                                                type = NavType.LongType
+                                                defaultValue = -1L
+                                            },
+                                        ),
                                     ) { backStackEntry ->
                                         val mediaId = backStackEntry.arguments?.getString("mediaId").orEmpty()
+                                        val seekMs = backStackEntry.arguments?.getLong("seekMs") ?: -1L
                                         val itemFlow = remember(mediaId) {
                                             vaultApp.container.repository.observeById(mediaId)
                                         }
                                         val item by itemFlow.collectAsStateWithLifecycle(initialValue = null)
+                                        val bookmarksFlow = remember(mediaId) {
+                                            viewModel.observeBookmarks(mediaId)
+                                        }
+                                        val bookmarks by bookmarksFlow.collectAsStateWithLifecycle(initialValue = emptyList())
                                         val mediaFile = remember(mediaId) {
                                             vaultApp.container.repository.getEncryptedMediaFile(mediaId)
                                         }
@@ -698,9 +770,19 @@ class MainActivity : FragmentActivity() {
                                             encryptedThumbFile = thumbFile,
                                             settings = settings,
                                             container = vaultApp.container,
+                                            initialSeekOverrideMs = seekMs,
+                                            bookmarks = bookmarks,
+                                            onAddBookmark = { pos, label -> viewModel.addBookmark(mediaId, pos, label) },
+                                            onDeleteBookmark = { bmId -> viewModel.deleteBookmark(bmId) },
+                                            onSetCoverFrame = { mediaItem, posMs ->
+                                                viewModel.setCustomCoverFromFrame(mediaItem.id, posMs)
+                                            },
+                                            onFindSimilar = { mediaItem ->
+                                                launchFindSimilar("vault:${mediaItem.id}")
+                                            },
                                             onNavigateToItem = { targetId ->
                                                 navController.navigate("viewer/$targetId") {
-                                                    popUpTo("viewer/$mediaId") { inclusive = true }
+                                                    popUpTo("viewer/$mediaId?seekMs={seekMs}") { inclusive = true }
                                                 }
                                             },
                                             onBack = { navController.popBackStack() },
@@ -780,6 +862,9 @@ class MainActivity : FragmentActivity() {
                                             decoyConfigured = decoyConfigured,
                                             currentDisguise = currentDisguise,
                                             onSetThemeMode = { viewModel.setThemeMode(it) },
+                                            onToggleOledPureBlack = { viewModel.setOledPureBlack(it) },
+                                            onToggleSwipeActions = { viewModel.setSwipeActionsEnabled(it) },
+                                            onToggleFeedOneHanded = { viewModel.setFeedOneHandedMode(it) },
                                             onRefreshCacheSize = {
                                                 viewModel.refreshRemoteCacheSize()
                                                 viewModel.refreshSealTmpJunk()
@@ -864,6 +949,9 @@ class MainActivity : FragmentActivity() {
                                             onOpenPrivacyStorage = { openPrivacyStoragePage() },
                                             onOpenBackupRecovery = { openBackupRecoveryPage() },
                                             onOpenTaskCenter = { openTaskCenterPage() },
+                                            onOpenTrash = { openTrashPage() },
+                                            onOpenDuplicates = { openDuplicatesPage() },
+                                            onOpenLocalAi = { openLocalAiPage() },
                                             onBack = { navController.popBackStack() },
                                             onLockClick = { viewModel.lockVault() },
                                         )
@@ -881,12 +969,26 @@ class MainActivity : FragmentActivity() {
                                         )
                                     }
 
-                                    composable("search") {
+                                    composable(
+                                        route = "search?q={q}",
+                                        arguments = listOf(
+                                            navArgument("q") {
+                                                type = NavType.StringType
+                                                defaultValue = ""
+                                            }
+                                        ),
+                                    ) { backStackEntry ->
+                                        val initialQ = backStackEntry.arguments?.getString("q").orEmpty()
                                         GlobalSearchScreen(
                                             viewModel = viewModel,
+                                            initialQuery = initialQ,
                                             onBack = { navController.popBackStack() },
-                                            onOpenVaultMedia = { mediaId ->
-                                                navController.navigate("viewer/$mediaId")
+                                            onOpenVaultMedia = { mediaId, seekMs ->
+                                                if (seekMs > 0L) {
+                                                    navController.navigate("viewer/$mediaId?seekMs=$seekMs")
+                                                } else {
+                                                    navController.navigate("viewer/$mediaId")
+                                                }
                                             },
                                             onOpenSealMedia = { path ->
                                                 val idx = sealScanResult?.items?.indexOfFirst { it.path == path } ?: -1
@@ -898,6 +1000,7 @@ class MainActivity : FragmentActivity() {
                                                 viewModel.selectFolder(folderId)
                                                 navController.popBackStack()
                                             },
+                                            onOpenAiCenter = { openLocalAiPage() },
                                         )
                                     }
 
@@ -906,6 +1009,8 @@ class MainActivity : FragmentActivity() {
                                             viewModel = viewModel,
                                             onBack = { navController.popBackStack() },
                                             onOpenBackupCenter = { openBackupRecoveryPage() },
+                                            onOpenTrash = { openTrashPage() },
+                                            onOpenDuplicates = { openDuplicatesPage() },
                                         )
                                     }
 
@@ -915,7 +1020,115 @@ class MainActivity : FragmentActivity() {
                                             onBack = { navController.popBackStack() },
                                         )
                                     }
+
+                                    composable("trash") {
+                                        TrashScreen(
+                                            viewModel = viewModel,
+                                            imageLoader = vaultApp.container.imageLoader,
+                                            thumbFileFor = { id ->
+                                                vaultApp.container.repository.getEncryptedThumbFile(id)
+                                            },
+                                            onBack = { navController.popBackStack() },
+                                        )
+                                    }
+
+                                    composable("duplicates") {
+                                        DuplicateCleanerScreen(
+                                            viewModel = viewModel,
+                                            imageLoader = vaultApp.container.imageLoader,
+                                            thumbFileFor = { id ->
+                                                vaultApp.container.repository.getEncryptedThumbFile(id)
+                                            },
+                                            onBack = { navController.popBackStack() },
+                                            onOpenItem = { item ->
+                                                openVaultOrSealInProPlayer(item.vaultEntity, item.sealFile)
+                                            },
+                                        )
+                                    }
+
+                                    composable("local_ai") {
+                                        LocalAiCenterScreen(
+                                            viewModel = viewModel,
+                                            onBack = { navController.popBackStack() },
+                                            onOpenSearchWithTag = { tag ->
+                                                openSearchPage(tag)
+                                            },
+                                        )
+                                    }
                                 }
+                            }
+
+                            val pickerTarget = coverPickerTarget
+                            if (pickerTarget != null) {
+                                CoverPickerSheet(
+                                    item = pickerTarget,
+                                    repository = vaultApp.container.repository,
+                                    session = vaultApp.container.session,
+                                    onApplyFrame = { posMs ->
+                                        viewModel.setCustomCoverFromFrame(pickerTarget.id, posMs)
+                                    },
+                                    onApplyGalleryUri = { uri ->
+                                        viewModel.setCustomCoverFromUri(pickerTarget.id, uri)
+                                    },
+                                    onResetAutoCover = {
+                                        viewModel.resetAutoCover(pickerTarget.id)
+                                    },
+                                    onDismiss = { coverPickerTarget = null },
+                                )
+                            }
+
+                            val simHits = similarHitsDialog
+                            if (simHits != null) {
+                                val itemMap = remember(allUnifiedLibraryItems) {
+                                    allUnifiedLibraryItems.associateBy { it.key }
+                                }
+                                AlertDialog(
+                                    onDismissRequest = { similarHitsDialog = null },
+                                    title = { Text("✨ 视觉相似画面（${simHits.size}）") },
+                                    text = {
+                                        LazyColumn(
+                                            modifier = Modifier.heightIn(max = 320.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            items(simHits, key = { it.mediaKey }) { hit ->
+                                                val target = itemMap[hit.mediaKey] ?: return@items
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = VaultTheme.colors.cardInnerSurface,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .clickable {
+                                                            similarHitsDialog = null
+                                                            if (target.vaultEntity != null) {
+                                                                navController.navigate("viewer/${target.vaultEntity.id}?seekMs=${hit.bestTimestampMs}")
+                                                            } else {
+                                                                openVaultOrSealInProPlayer(target.vaultEntity, target.sealFile)
+                                                            }
+                                                        },
+                                                ) {
+                                                    Column(modifier = Modifier.padding(10.dp)) {
+                                                        Text(
+                                                            text = target.title,
+                                                            fontSize = 13.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                        Text(
+                                                            text = hit.matchedReason,
+                                                            fontSize = 11.sp,
+                                                            color = VaultTheme.colors.accent,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    confirmButton = {
+                                        TextButton(onClick = { similarHitsDialog = null }) { Text("关闭") }
+                                    },
+                                )
                             }
 
                             androidx.compose.animation.AnimatedVisibility(

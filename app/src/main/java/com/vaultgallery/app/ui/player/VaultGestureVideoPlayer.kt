@@ -61,9 +61,13 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Forward10
@@ -72,6 +76,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -97,6 +102,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -169,6 +175,7 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.vaultgallery.app.AppContainer
 import com.vaultgallery.app.VaultGalleryApp
+import com.vaultgallery.app.data.MediaBookmarkEntity
 import com.vaultgallery.app.data.SubtitleBgPreset
 import com.vaultgallery.app.data.SubtitleColorPreset
 import com.vaultgallery.app.data.SubtitleSizePreset
@@ -229,6 +236,7 @@ private enum class ActiveSheet {
     AUDIO,
     MORE,
     QUEUE,
+    BOOKMARKS,
 }
 
 private enum class ActiveGestureMode {
@@ -263,6 +271,11 @@ fun VaultGestureVideoPlayer(
     onPanicLock: () -> Unit,
     onSavePosition: (positionMs: Long, durationMs: Long) -> Unit = { _, _ -> },
     onCaptureFrame: ((positionMs: Long) -> Unit)? = null,
+    bookmarks: List<MediaBookmarkEntity> = emptyList(),
+    onAddBookmark: ((positionMs: Long, label: String) -> Unit)? = null,
+    onDeleteBookmark: ((String) -> Unit)? = null,
+    onSetCoverFrame: ((positionMs: Long) -> Unit)? = null,
+    onFindSimilar: (() -> Unit)? = null,
     onUpdateSubtitleSize: (SubtitleSizePreset) -> Unit = {},
     onUpdateSubtitleColor: (SubtitleColorPreset) -> Unit = {},
     onUpdateSubtitleBg: (SubtitleBgPreset) -> Unit = {},
@@ -298,6 +311,11 @@ fun VaultGestureVideoPlayer(
     var sleepTimerPreset by remember { mutableStateOf(SleepTimerPreset.OFF) }
     var sleepRemainingSec by remember { mutableIntStateOf(0) }
     var pendingReloadPosMs by remember(source) { mutableLongStateOf(initialPositionMs) }
+    // A-B Loop state (reset when switching videos)
+    var loopStartMs by remember(source) { mutableLongStateOf(-1L) }
+    var loopEndMs by remember(source) { mutableLongStateOf(-1L) }
+    var showAddBookmarkDialog by remember { mutableStateOf(false) }
+    var bookmarkDraftPosMs by remember { mutableLongStateOf(0L) }
 
     val subtitlePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -740,6 +758,11 @@ fun VaultGestureVideoPlayer(
                 bufferedPosMs = player.bufferedPosition.coerceAtLeast(0L)
                 val d = player.duration
                 if (d > 0L) durationMs = d
+                // Seamless A-B interval looping
+                if (loopStartMs >= 0L && loopEndMs > loopStartMs + 300L && currentPosMs >= loopEndMs) {
+                    player.seekTo(loopStartMs)
+                    currentPosMs = loopStartMs
+                }
             }
             if (tick % 10 == 0 && player.isPlaying && durationMs > 0L) {
                 latestOnSavePosition(player.currentPosition.coerceAtLeast(0L), durationMs)
@@ -1541,6 +1564,118 @@ fun VaultGestureVideoPlayer(
                         .navigationBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
+                    // Quick A-B Loop & Bookmarks pill row above scrubber
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val abLabel = when {
+                            loopStartMs < 0L -> "A-B 循环"
+                            loopEndMs < 0L -> "A ${formatDuration(loopStartMs)} → 定 B 点"
+                            else -> "A-B ${formatDuration(loopStartMs)}–${formatDuration(loopEndMs)} ×"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (loopStartMs >= 0L) SkyAccent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.12f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (loopStartMs >= 0L) SkyAccent.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.16f),
+                            ),
+                            modifier = Modifier.clickable {
+                                val nowPos = player.currentPosition.coerceAtLeast(0L)
+                                when {
+                                    loopStartMs < 0L -> {
+                                        loopStartMs = nowPos
+                                        loopEndMs = -1L
+                                    }
+                                    loopEndMs < 0L -> {
+                                        if (nowPos > loopStartMs + 500L) {
+                                            loopEndMs = nowPos
+                                            player.seekTo(loopStartMs)
+                                        } else {
+                                            loopStartMs = -1L
+                                            loopEndMs = -1L
+                                        }
+                                    }
+                                    else -> {
+                                        loopStartMs = -1L
+                                        loopEndMs = -1L
+                                    }
+                                }
+                            },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(Icons.Default.Repeat, null, tint = if (loopStartMs >= 0L) SkyAccent else Color.White, modifier = Modifier.size(13.dp))
+                                Text(abLabel, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                            }
+                        }
+
+                        if (onAddBookmark != null) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (bookmarks.isNotEmpty()) Color(0xFFEAB15B).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.12f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (bookmarks.isNotEmpty()) Color(0xFFEAB15B).copy(alpha = 0.55f) else Color.White.copy(alpha = 0.16f),
+                                ),
+                                modifier = Modifier.clickable {
+                                    if (bookmarks.isNotEmpty()) {
+                                        activeSheet = ActiveSheet.BOOKMARKS
+                                    } else {
+                                        bookmarkDraftPosMs = player.currentPosition.coerceAtLeast(0L)
+                                        showAddBookmarkDialog = true
+                                    }
+                                },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (bookmarks.isNotEmpty()) Icons.Default.Bookmark else Icons.Default.BookmarkAdd,
+                                        contentDescription = null,
+                                        tint = if (bookmarks.isNotEmpty()) Color(0xFFEAB15B) else Color.White,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                    Text(
+                                        text = if (bookmarks.isNotEmpty()) "书签 (${bookmarks.size})" else "加书签",
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                            }
+                        }
+
+                        if (onSetCoverFrame != null) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color.White.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                                modifier = Modifier.clickable {
+                                    onSetCoverFrame(player.currentPosition.coerceAtLeast(0L))
+                                },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(Icons.Default.PhotoLibrary, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                    Text("设为封面", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                }
+                            }
+                        }
+                    }
+
                     // Prev / Scrubber / Next row
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1751,6 +1886,8 @@ fun VaultGestureVideoPlayer(
                             hasNext = hasNext,
                             queueCount = queueEntries.size,
                             canCaptureFrame = onCaptureFrame != null,
+                            canSetCover = onSetCoverFrame != null,
+                            canFindSimilar = onFindSimilar != null,
                             onRepeatChange = { repeatPolicy = it },
                             onDecoderModeChange = { mode ->
                                 pendingReloadPosMs = player.currentPosition.coerceAtLeast(0L)
@@ -1774,6 +1911,14 @@ fun VaultGestureVideoPlayer(
                                 activeSheet = ActiveSheet.NONE
                                 onCaptureFrame?.invoke(player.currentPosition.coerceAtLeast(0L))
                             },
+                            onSetCover = {
+                                activeSheet = ActiveSheet.NONE
+                                onSetCoverFrame?.invoke(player.currentPosition.coerceAtLeast(0L))
+                            },
+                            onFindSimilar = {
+                                activeSheet = ActiveSheet.NONE
+                                onFindSimilar?.invoke()
+                            },
                             onResetZoom = {
                                 zoomScale = 1f
                                 zoomOffset = Offset.Zero
@@ -1793,6 +1938,85 @@ fun VaultGestureVideoPlayer(
                             },
                         )
                     }
+                    ActiveSheet.BOOKMARKS -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 10.dp)
+                                .navigationBarsPadding(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("精彩片段书签 (${bookmarks.size})", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Color.White)
+                                TextButton(
+                                    onClick = {
+                                        activeSheet = ActiveSheet.NONE
+                                        bookmarkDraftPosMs = player.currentPosition.coerceAtLeast(0L)
+                                        showAddBookmarkDialog = true
+                                    }
+                                ) {
+                                    Icon(Icons.Default.BookmarkAdd, null, tint = SkyAccent, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("添加当前时刻", color = SkyAccent, fontSize = 12.sp)
+                                }
+                            }
+                            if (bookmarks.isEmpty()) {
+                                Text("暂无书签，点击右上角即可标记高光时刻。", color = Color(0xFFA7AFBF), fontSize = 13.sp)
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.heightIn(max = 280.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    itemsIndexed(bookmarks) { _, bm ->
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = Color(0xFF1C2230),
+                                            border = BorderStroke(1.dp, Color(0xFF293142)),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    player.seekTo(bm.positionMs)
+                                                    currentPosMs = bm.positionMs
+                                                    activeSheet = ActiveSheet.NONE
+                                                },
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    text = formatDuration(bm.positionMs),
+                                                    color = Color(0xFFEAB15B),
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 13.sp,
+                                                )
+                                                Spacer(Modifier.width(10.dp))
+                                                Text(
+                                                    text = bm.label.ifBlank { "精彩片段" },
+                                                    color = Color.White,
+                                                    fontSize = 13.sp,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                if (onDeleteBookmark != null) {
+                                                    IconButton(
+                                                        onClick = { onDeleteBookmark(bm.id) },
+                                                        modifier = Modifier.size(32.dp),
+                                                    ) {
+                                                        Icon(Icons.Default.DeleteOutline, contentDescription = "删除书签", tint = Color(0xFFA7AFBF), modifier = Modifier.size(18.dp))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                        }
+                    }
                     ActiveSheet.QUEUE -> {
                         PlaybackQueueSheetContent(
                             entries = queueEntries,
@@ -1805,6 +2029,36 @@ fun VaultGestureVideoPlayer(
                     ActiveSheet.NONE -> Unit
                 }
             }
+        }
+
+        // Add Bookmark Dialog
+        if (showAddBookmarkDialog && onAddBookmark != null) {
+            var bmLabel by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { showAddBookmarkDialog = false },
+                title = { Text("添加精彩片段书签（${formatDuration(bookmarkDraftPosMs)}）") },
+                text = {
+                    OutlinedTextField(
+                        value = bmLabel,
+                        onValueChange = { bmLabel = it },
+                        label = { Text("备注（可选，支持在全局搜索中检索）") },
+                        singleLine = true,
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showAddBookmarkDialog = false
+                            onAddBookmark(bookmarkDraftPosMs, bmLabel)
+                        }
+                    ) {
+                        Text("保存书签")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showAddBookmarkDialog = false }) { Text("取消") }
+                },
+            )
         }
 
         // Video Technical Diagnostics Dialog (Section 5.6 / 4.5)
@@ -2173,12 +2427,16 @@ private fun MoreControlsSheetContent(
     hasNext: Boolean,
     queueCount: Int,
     canCaptureFrame: Boolean,
+    canSetCover: Boolean = false,
+    canFindSimilar: Boolean = false,
     onRepeatChange: (RepeatPolicy) -> Unit,
     onDecoderModeChange: (DecoderMode) -> Unit,
     onSleepTimerChange: (SleepTimerPreset) -> Unit,
     onToggleOrientation: () -> Unit,
     onEnterPip: () -> Unit,
     onCaptureFrame: () -> Unit,
+    onSetCover: () -> Unit = {},
+    onFindSimilar: () -> Unit = {},
     onResetZoom: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
@@ -2278,6 +2536,27 @@ private fun MoreControlsSheetContent(
                     onClick = onCaptureFrame,
                     modifier = Modifier.weight(1f),
                 )
+            }
+        }
+
+        if (canSetCover || canFindSimilar) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (canSetCover) {
+                    SheetActionTile(
+                        icon = Icons.Default.PhotoLibrary,
+                        label = "当前帧设封面",
+                        onClick = onSetCover,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (canFindSimilar) {
+                    SheetActionTile(
+                        icon = Icons.Default.AutoAwesome,
+                        label = "查找相似画面",
+                        onClick = onFindSimilar,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
 

@@ -6,15 +6,24 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.vaultgallery.app.AppContainer
+import com.vaultgallery.app.ai.AiIndexProgressState
+import com.vaultgallery.app.ai.AiModelPackState
+import com.vaultgallery.app.ai.AiSemanticSearchHit
+import com.vaultgallery.app.ai.DedupSensitivity
+import com.vaultgallery.app.ai.PerceptualHashEngine
+import com.vaultgallery.app.ai.SimilarMediaGroup
 import com.vaultgallery.app.cloud.BackupVerificationReport
 import com.vaultgallery.app.cloud.DriveAuthResult
 import com.vaultgallery.app.cloud.RecoveryPackVerifyResult
 import com.vaultgallery.app.cloud.SyncProgressState
 import com.vaultgallery.app.cloud.VaultSyncManager
 import com.vaultgallery.app.crypto.VaultMode
+import com.vaultgallery.app.data.AiTagStatus
 import com.vaultgallery.app.data.GalleryLayoutMode
 import com.vaultgallery.app.data.LocalMediaMetaEntity
 import com.vaultgallery.app.data.LocalPlaybackProgress
+import com.vaultgallery.app.data.MediaAiTagEntity
+import com.vaultgallery.app.data.MediaBookmarkEntity
 import com.vaultgallery.app.data.MediaType
 import com.vaultgallery.app.data.SealMediaFile
 import com.vaultgallery.app.data.SealScanResult
@@ -93,6 +102,8 @@ data class StorageBreakdownState(
     val remoteCacheBytes: Long = 0L,
     val tmpJunkBytes: Long = 0L,
     val tmpJunkCount: Int = 0,
+    val trashedBytes: Long = 0L,
+    val trashedCount: Int = 0,
     val verifiedReclaimableBytes: Long = 0L,
     val verifiedReclaimableCount: Int = 0,
     val unverifiedSyncedCount: Int = 0,
@@ -192,7 +203,42 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
     val allMedia: StateFlow<List<VaultMediaEntity>> = container.repository.observeActiveMedia()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val trashedMedia: StateFlow<List<VaultMediaEntity>> = container.repository.observeTrashedMedia()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val allBookmarks: StateFlow<List<MediaBookmarkEntity>> = container.repository.observeAllBookmarks()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     val folders: StateFlow<List<VaultFolderEntity>> = container.repository.observeFolders()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    // Perceptual Hash Deduplication state (strictly isolated in Decoy mode)
+    private val _dedupSensitivity = MutableStateFlow(DedupSensitivity.STANDARD)
+    val dedupSensitivity: StateFlow<DedupSensitivity> = _dedupSensitivity.asStateFlow()
+
+    private val _duplicateGroups = MutableStateFlow<List<SimilarMediaGroup>>(emptyList())
+    val duplicateGroups: StateFlow<List<SimilarMediaGroup>> = _duplicateGroups.asStateFlow()
+
+    private val _isScanningDuplicates = MutableStateFlow(false)
+    val isScanningDuplicates: StateFlow<Boolean> = _isScanningDuplicates.asStateFlow()
+
+    private val _dedupProgress = MutableStateFlow(0 to 0)
+    val dedupProgress: StateFlow<Pair<Int, Int>> = _dedupProgress.asStateFlow()
+
+    // Offline Local AI state (strictly isolated in Decoy mode)
+    val aiIndexProgress: StateFlow<AiIndexProgressState> = container.localAiEngine.indexProgress
+    val aiModelPackState: StateFlow<AiModelPackState> = container.localAiEngine.modelPackState
+
+    val aiIndexedCount: StateFlow<Int> = container.database.mediaAiEmbeddingDao()
+        .observeIndexedMediaCount()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    val aiSuggestedTags: StateFlow<List<MediaAiTagEntity>> = container.database.mediaAiTagDao()
+        .observeSuggestedTags()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val aiActiveTags: StateFlow<List<MediaAiTagEntity>> = container.database.mediaAiTagDao()
+        .observeActiveTags()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _filter = MutableStateFlow(MediaFilter.ALL)
@@ -579,13 +625,21 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             combine(gateState, vaultMode) { gate, mode -> gate to mode }.collect { (gate, mode) ->
                 if (gate == VaultGateState.UNLOCKED && mode == VaultMode.REAL) {
+                    launch(Dispatchers.IO) { container.repository.purgeExpiredTrash(30) }
                     drainPendingBackgroundDownloadsIntoVault()
                     refreshSealFolder()
                     refreshSealTmpJunk()
+                } else if (gate == VaultGateState.UNLOCKED && mode == VaultMode.DECOY) {
+                    launch(Dispatchers.IO) { container.repository.purgeExpiredTrash(30) }
+                    metadataIndexJob?.cancel()
+                    _rawSealScanResult.value = null
+                    _sealTmpJunkSummary.value = SealTmpJunkSummary()
+                    _duplicateGroups.value = emptyList()
                 } else {
                     metadataIndexJob?.cancel()
                     _rawSealScanResult.value = null
                     _sealTmpJunkSummary.value = SealTmpJunkSummary()
+                    _duplicateGroups.value = emptyList()
                 }
             }
         }
@@ -668,6 +722,8 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
             val cloudOnlyBytes = cloudOnlyItems.sumOf { it.sizeBytes }
             val pendingPlaintextBytes = sealItems.sumOf { it.sizeBytes }
             val cacheBytes = container.encryptedChunkCache.getTotalSizeBytes()
+            val trashedBytes = container.repository.computeTrashedLocalBytes()
+            val trashedCount = trashedMedia.value.size
             val (verifiedCount, verifiedBytes) = container.repository
                 .estimateVerifiedReclaimableLocalStats(st.verifiedDriveFileIds)
             val syncedLocalAll = media.count {
@@ -688,6 +744,8 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
                 remoteCacheBytes = cacheBytes,
                 tmpJunkBytes = junk.totalBytes,
                 tmpJunkCount = junk.fileCount,
+                trashedBytes = trashedBytes,
+                trashedCount = trashedCount,
                 verifiedReclaimableBytes = verifiedBytes,
                 verifiedReclaimableCount = verifiedCount,
                 unverifiedSyncedCount = unverifiedSynced,
@@ -1860,6 +1918,247 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
 
     fun setDeleteSealOriginalAfterImport(enabled: Boolean) {
         viewModelScope.launch { container.preferences.setDeleteSealOriginalAfterImport(enabled) }
+    }
+
+    // --- V2.2 / V2.3 / V3.0 Preferences ---
+
+    fun setLayoutMode(mode: GalleryLayoutMode) {
+        viewModelScope.launch { container.preferences.setLayoutMode(mode) }
+    }
+
+    fun setOledPureBlack(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setOledPureBlack(enabled) }
+    }
+
+    fun setSwipeActionsEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setSwipeActionsEnabled(enabled) }
+    }
+
+    fun setLivePreviewEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setLivePreviewEnabled(enabled) }
+    }
+
+    fun setFeedOneHandedMode(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setFeedOneHandedMode(enabled) }
+    }
+
+    fun setAiIndexOnlyCharging(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setAiIndexOnlyCharging(enabled) }
+    }
+
+    // --- Encrypted 30-Day Recycle Bin ---
+
+    fun moveUnifiedItemsToTrash(items: List<UnifiedLibraryItem>, permanentVaultDelete: Boolean = false) {
+        if (items.isEmpty()) return
+        val vaultItems = items.mapNotNull { it.vaultEntity }
+        val sealItems = items.mapNotNull { it.sealFile }
+        viewModelScope.launch {
+            if (vaultItems.isNotEmpty()) {
+                if (permanentVaultDelete) {
+                    vaultItems.forEach {
+                        container.encryptedChunkCache.removeMedia(it.id)
+                        container.repository.deleteCompletely(it)
+                    }
+                    _events.emit(VaultUiEvent.ShowMessage("已彻底删除 ${vaultItems.size} 项加密媒体"))
+                } else {
+                    container.repository.moveToTrash(vaultItems)
+                    _events.emit(VaultUiEvent.ShowMessage("已移入加密回收站 ${vaultItems.size} 项（保留 30 天可随时还原）"))
+                }
+                container.syncManager.enqueueAutoBackupIfEnabled()
+            }
+            if (sealItems.isNotEmpty()) {
+                deleteSealFiles(sealItems)
+            }
+            refreshStorageBreakdown()
+        }
+    }
+
+    fun restoreTrashedItems(items: List<VaultMediaEntity>) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            val count = container.repository.restoreFromTrash(items)
+            refreshStorageBreakdown()
+            _events.emit(VaultUiEvent.ShowMessage("已从回收站恢复 $count 项到影库"))
+            container.syncManager.enqueueAutoBackupIfEnabled()
+        }
+    }
+
+    fun deleteTrashedPermanently(items: List<VaultMediaEntity>) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            items.forEach {
+                container.encryptedChunkCache.removeMedia(it.id)
+                container.repository.deleteCompletely(it)
+            }
+            refreshStorageBreakdown()
+            _events.emit(VaultUiEvent.ShowMessage("已彻底销毁 ${items.size} 项"))
+            container.syncManager.enqueueAutoBackupIfEnabled()
+        }
+    }
+
+    fun emptyTrash() {
+        viewModelScope.launch {
+            val count = container.repository.emptyTrash()
+            refreshStorageBreakdown()
+            _events.emit(VaultUiEvent.ShowMessage("已清空回收站（彻底销毁 $count 项）"))
+            container.syncManager.enqueueAutoBackupIfEnabled()
+        }
+    }
+
+    // --- Custom Cover & Bookmarks ---
+
+    fun setCustomCoverFromFrame(mediaId: String, positionMs: Long) {
+        viewModelScope.launch {
+            val ok = container.repository.setCustomCoverFromFrame(mediaId, positionMs)
+            if (ok) {
+                container.imageLoader.memoryCache?.clear()
+                _events.emit(VaultUiEvent.ShowMessage("已将当前画面设为加密封面"))
+                container.syncManager.enqueueAutoBackupIfEnabled()
+            } else {
+                _events.emit(VaultUiEvent.ShowMessage("封面设置失败（请确认视频已下载到本地）"))
+            }
+        }
+    }
+
+    fun setCustomCoverFromUri(mediaId: String, uri: Uri) {
+        viewModelScope.launch {
+            val ok = container.repository.setCustomCoverFromUri(mediaId, uri)
+            if (ok) {
+                container.imageLoader.memoryCache?.clear()
+                _events.emit(VaultUiEvent.ShowMessage("已更新自定义加密封面"))
+                container.syncManager.enqueueAutoBackupIfEnabled()
+            } else {
+                _events.emit(VaultUiEvent.ShowMessage("读取所选图片失败"))
+            }
+        }
+    }
+
+    fun resetAutoCover(mediaId: String) {
+        viewModelScope.launch {
+            val ok = container.repository.resetAutoCover(mediaId)
+            if (ok) {
+                container.imageLoader.memoryCache?.clear()
+                _events.emit(VaultUiEvent.ShowMessage("已恢复智能优选封面"))
+            } else {
+                _events.emit(VaultUiEvent.ShowMessage("恢复封面失败"))
+            }
+        }
+    }
+
+    fun observeBookmarks(mediaId: String) = container.repository.observeBookmarks(mediaId)
+
+    fun addBookmark(mediaId: String, positionMs: Long, label: String = "") {
+        viewModelScope.launch {
+            container.repository.addBookmark(mediaId, positionMs, label)
+            val txt = if (label.isNotBlank()) "「$label」" else ""
+            _events.emit(VaultUiEvent.ShowMessage("已添加精彩书签$txt"))
+        }
+    }
+
+    fun deleteBookmark(bookmarkId: String) {
+        viewModelScope.launch {
+            container.repository.deleteBookmark(bookmarkId)
+        }
+    }
+
+    // --- Perceptual Hash Similar Media Deduplication ---
+
+    fun setDedupSensitivity(sensitivity: DedupSensitivity) {
+        _dedupSensitivity.value = sensitivity
+        if (_duplicateGroups.value.isNotEmpty() || !_isScanningDuplicates.value) {
+            scanDuplicates()
+        }
+    }
+
+    fun scanDuplicates() {
+        if (vaultMode.value == VaultMode.DECOY || _isScanningDuplicates.value) return
+        viewModelScope.launch {
+            _isScanningDuplicates.value = true
+            _dedupProgress.value = 0 to allUnifiedLibraryItems.value.size
+            try {
+                val groups = PerceptualHashEngine.scanAndClusterDuplicates(
+                    items = allUnifiedLibraryItems.value,
+                    dao = container.database.mediaVisualFingerprintDao(),
+                    session = container.session,
+                    encryptedFileFor = { id -> container.repository.getEncryptedMediaFile(id) },
+                    sensitivity = _dedupSensitivity.value,
+                ) { done, total ->
+                    _dedupProgress.value = done to total
+                }
+                _duplicateGroups.value = groups
+            } finally {
+                _isScanningDuplicates.value = false
+            }
+        }
+    }
+
+    // --- Offline Local AI Indexing, Smart Tags & Visual Semantic Search ---
+
+    fun startLocalAiIndexing(ignoreChargingConstraint: Boolean = false) {
+        if (vaultMode.value == VaultMode.DECOY) return
+        viewModelScope.launch {
+            val added = container.localAiEngine.indexMediaLibrary(
+                items = allUnifiedLibraryItems.value,
+                session = container.session,
+                encryptedFileFor = { id -> container.repository.getEncryptedMediaFile(id) },
+                respectBatteryGuard = !ignoreChargingConstraint,
+                requireCharging = !ignoreChargingConstraint && settings.value.aiIndexOnlyCharging,
+            )
+            if (added > 0) {
+                _events.emit(VaultUiEvent.ShowMessage("本地 AI 已完成 $added 项离线视觉特征与智能标签分析"))
+            }
+        }
+    }
+
+    fun acceptAiTag(tagEntity: MediaAiTagEntity) {
+        viewModelScope.launch {
+            container.database.mediaAiTagDao().updateStatus(tagEntity.mediaKey, tagEntity.tag, AiTagStatus.ACCEPTED)
+            if (tagEntity.mediaKey.startsWith("vault:")) {
+                val mediaId = tagEntity.mediaKey.removePrefix("vault:")
+                val entity = container.repository.getById(mediaId)
+                if (entity != null) {
+                    val existing = entity.tags.split(",", "，", " ").map { it.trim() }.filter { it.isNotEmpty() }.toMutableSet()
+                    existing.add(tagEntity.tag)
+                    container.repository.updateTags(mediaId, existing.joinToString(", "))
+                }
+            }
+            _events.emit(VaultUiEvent.ShowMessage("已采纳标签 #${tagEntity.tag}"))
+        }
+    }
+
+    fun dismissAiTag(tagEntity: MediaAiTagEntity) {
+        viewModelScope.launch {
+            container.database.mediaAiTagDao().updateStatus(tagEntity.mediaKey, tagEntity.tag, AiTagStatus.DISMISSED)
+        }
+    }
+
+    fun clearAiIndex() {
+        viewModelScope.launch {
+            container.localAiEngine.clearAllAiIndex()
+            _events.emit(VaultUiEvent.ShowMessage("已清空本地 AI 索引与建议标签"))
+        }
+    }
+
+    fun findSimilarMedia(mediaKey: String, onResult: (List<AiSemanticSearchHit>) -> Unit) {
+        if (vaultMode.value == VaultMode.DECOY) {
+            onResult(emptyList())
+            return
+        }
+        viewModelScope.launch {
+            val hits = container.localAiEngine.findSimilarMedia(mediaKey)
+            onResult(hits)
+        }
+    }
+
+    fun searchSemanticFrames(query: String, onResult: (List<AiSemanticSearchHit>) -> Unit) {
+        if (vaultMode.value == VaultMode.DECOY || query.isBlank()) {
+            onResult(emptyList())
+            return
+        }
+        viewModelScope.launch {
+            val hits = container.localAiEngine.searchSemanticFrames(query, allUnifiedLibraryItems.value)
+            onResult(hits)
+        }
     }
 
     class Factory(private val container: AppContainer) : ViewModelProvider.Factory {

@@ -136,6 +136,24 @@ private val VaultLightColorScheme = lightColorScheme(
     onError = Color.White,
 )
 
+private val OledPureBlackExtendedColors = DarkExtendedColors.copy(
+    backdropBase = Color(0xFF000000),
+    backdropElevated = Color(0xFF080A0F),
+    backdropGlowStart = Color(0xFF8B7CFF).copy(alpha = 0.08f),
+    backdropGlowMid = Color(0xFF5AC8FA).copy(alpha = 0.025f),
+    cardSurface = Color(0xFF10131C),
+    cardInnerSurface = Color(0xFF171C28),
+    cardBorder = Color(0xFF222938),
+    dockSurface = Color(0xED0D1018),
+    dockBorder = Color(0xFF252D3D),
+)
+
+private val VaultOledDarkColorScheme = VaultDarkColorScheme.copy(
+    background = Color(0xFF000000),
+    surface = Color(0xFF10131C),
+    surfaceVariant = Color(0xFF171C28),
+)
+
 val LocalVaultColors = staticCompositionLocalOf { DarkExtendedColors }
 
 object VaultTheme {
@@ -146,6 +164,7 @@ object VaultTheme {
 @Composable
 fun VaultGalleryTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
+    oledPureBlack: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val useDark = when (themeMode) {
@@ -154,8 +173,16 @@ fun VaultGalleryTheme(
         ThemeMode.DARK -> true
     }
 
-    val colorScheme = if (useDark) VaultDarkColorScheme else VaultLightColorScheme
-    val extended = if (useDark) DarkExtendedColors else LightExtendedColors
+    val colorScheme = when {
+        useDark && oledPureBlack -> VaultOledDarkColorScheme
+        useDark -> VaultDarkColorScheme
+        else -> VaultLightColorScheme
+    }
+    val extended = when {
+        useDark && oledPureBlack -> OledPureBlackExtendedColors
+        useDark -> DarkExtendedColors
+        else -> LightExtendedColors
+    }
 
     CompositionLocalProvider(
         LocalVaultColors provides extended,

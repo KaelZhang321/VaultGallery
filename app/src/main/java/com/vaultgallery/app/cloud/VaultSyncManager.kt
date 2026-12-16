@@ -289,12 +289,12 @@ class VaultSyncManager(
                     }
                 }
 
-                // 5. Encrypt and upload updated manifest (v2 with folders & metadata)
+                // 5. Encrypt and upload updated manifest (v3 with folders, trash state & cover version)
                 _syncState.value = SyncProgressState(isSyncing = true, statusText = "更新云端加密索引...")
-                val manifestItems = dao.getAllActive().mapNotNull { CloudManifestItem.fromEntity(it) }
+                val manifestItems = dao.getAllNonDeletedIncludingTrashed().mapNotNull { CloudManifestItem.fromEntity(it) }
                 val manifestFolders = folderDao.getAllFolders().map { CloudFolderItem.fromEntity(it) }
                 val newManifest = CloudManifest(
-                    version = 2,
+                    version = 3,
                     updatedAt = System.currentTimeMillis(),
                     folders = manifestFolders,
                     items = manifestItems,

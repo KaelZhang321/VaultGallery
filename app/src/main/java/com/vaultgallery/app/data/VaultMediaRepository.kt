@@ -14,6 +14,8 @@ import android.webkit.MimeTypeMap
 import com.vaultgallery.app.crypto.ChunkedAesGcmCrypto
 import com.vaultgallery.app.crypto.VaultKeyManager
 import com.vaultgallery.app.crypto.VaultMode
+import com.vaultgallery.app.media.VaultEncryptedMediaDataSource
+import com.vaultgallery.app.media.VideoFrameCapturer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -54,6 +56,9 @@ class VaultMediaRepository(
     private val folderDao: VaultFolderDao
         get() = if (keyManager.session.isDecoyMode) decoyDb.vaultFolderDao() else realDb.vaultFolderDao()
 
+    private val bookmarkDao: MediaBookmarkDao
+        get() = if (keyManager.session.isDecoyMode) decoyDb.mediaBookmarkDao() else realDb.mediaBookmarkDao()
+
     fun observeActiveMedia(): Flow<List<VaultMediaEntity>> =
         keyManager.session.vaultMode.flatMapLatest { mode ->
             when (mode) {
@@ -62,6 +67,54 @@ class VaultMediaRepository(
                 VaultMode.LOCKED -> flowOf(emptyList())
             }
         }
+
+    fun observeTrashedMedia(): Flow<List<VaultMediaEntity>> =
+        keyManager.session.vaultMode.flatMapLatest { mode ->
+            when (mode) {
+                VaultMode.REAL -> realDb.vaultMediaDao().observeTrashedMedia()
+                VaultMode.DECOY -> decoyDb.vaultMediaDao().observeTrashedMedia()
+                VaultMode.LOCKED -> flowOf(emptyList())
+            }
+        }
+
+    fun observeBookmarks(mediaId: String): Flow<List<MediaBookmarkEntity>> =
+        keyManager.session.vaultMode.flatMapLatest { mode ->
+            when (mode) {
+                VaultMode.REAL -> realDb.mediaBookmarkDao().observeByMediaId(mediaId)
+                VaultMode.DECOY -> decoyDb.mediaBookmarkDao().observeByMediaId(mediaId)
+                VaultMode.LOCKED -> flowOf(emptyList())
+            }
+        }
+
+    fun observeAllBookmarks(): Flow<List<MediaBookmarkEntity>> =
+        keyManager.session.vaultMode.flatMapLatest { mode ->
+            when (mode) {
+                VaultMode.REAL -> realDb.mediaBookmarkDao().observeAll()
+                VaultMode.DECOY -> decoyDb.mediaBookmarkDao().observeAll()
+                VaultMode.LOCKED -> flowOf(emptyList())
+            }
+        }
+
+    suspend fun addBookmark(mediaId: String, positionMs: Long, label: String): MediaBookmarkEntity =
+        withContext(Dispatchers.IO) {
+            val bm = MediaBookmarkEntity(
+                id = UUID.randomUUID().toString(),
+                mediaId = mediaId,
+                positionMs = positionMs.coerceAtLeast(0L),
+                label = label.trim(),
+                createdAt = System.currentTimeMillis(),
+            )
+            bookmarkDao.upsert(bm)
+            bm
+        }
+
+    suspend fun deleteBookmark(id: String) = withContext(Dispatchers.IO) {
+        bookmarkDao.deleteById(id)
+    }
+
+    suspend fun searchBookmarks(query: String): List<MediaBookmarkEntity> = withContext(Dispatchers.IO) {
+        if (query.isBlank()) emptyList() else bookmarkDao.searchByLabel(query.trim())
+    }
 
     fun observeFolders(): Flow<List<VaultFolderEntity>> =
         keyManager.session.vaultMode.flatMapLatest { mode ->
@@ -494,10 +547,149 @@ class VaultMediaRepository(
         }
     }
 
+    suspend fun moveToTrash(items: List<VaultMediaEntity>): Int = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        items.forEach { item ->
+            dao.updateTrashedAt(item.id, now)
+        }
+        items.size
+    }
+
+    suspend fun restoreFromTrash(items: List<VaultMediaEntity>): Int = withContext(Dispatchers.IO) {
+        items.forEach { item ->
+            dao.updateTrashedAt(item.id, 0L)
+        }
+        items.size
+    }
+
+    suspend fun emptyTrash(): Int = withContext(Dispatchers.IO) {
+        val trashed = dao.getTrashedMedia()
+        trashed.forEach { deleteCompletely(it) }
+        trashed.size
+    }
+
+    suspend fun purgeExpiredTrash(retentionDays: Int = 30): Int = withContext(Dispatchers.IO) {
+        val cutoff = System.currentTimeMillis() - retentionDays.toLong() * 24L * 3600L * 1000L
+        val expired = dao.getExpiredTrashed(cutoff)
+        expired.forEach { deleteCompletely(it) }
+        expired.size
+    }
+
+    suspend fun computeTrashedLocalBytes(): Long = withContext(Dispatchers.IO) {
+        dao.getTrashedMedia().sumOf { item ->
+            val f = getEncryptedMediaFile(item.id)
+            if (f.exists()) f.length() else 0L
+        }
+    }
+
+    suspend fun setCustomCoverFromBitmap(mediaId: String, bitmap: Bitmap): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val thumbBytes = compressThumbnail(bitmap)
+            val destThumb = getEncryptedThumbFile(mediaId)
+            keyManager.session.withVmk { vmk ->
+                ChunkedAesGcmCrypto.encryptBytes(thumbBytes, destThumb, vmk)
+            }
+            dao.incrementThumbVersion(mediaId)
+            true
+        }.getOrDefault(false)
+    }
+
+    suspend fun setCustomCoverFromFrame(mediaId: String, positionMs: Long): Boolean = withContext(Dispatchers.IO) {
+        val encFile = getEncryptedMediaFile(mediaId)
+        if (!encFile.exists()) return@withContext false
+        val bmp = VideoFrameCapturer.captureFromEncryptedFile(encFile, positionMs, keyManager.session)
+            ?: return@withContext false
+        try {
+            setCustomCoverFromBitmap(mediaId, bmp)
+        } finally {
+            bmp.recycle()
+        }
+    }
+
+    suspend fun setCustomCoverFromUri(mediaId: String, uri: Uri): Boolean = withContext(Dispatchers.IO) {
+        val meta = extractPhotoMetaFromUri(uri)
+        val thumbBytes = meta.thumbnailJpeg ?: return@withContext false
+        runCatching {
+            val destThumb = getEncryptedThumbFile(mediaId)
+            keyManager.session.withVmk { vmk ->
+                ChunkedAesGcmCrypto.encryptBytes(thumbBytes, destThumb, vmk)
+            }
+            dao.incrementThumbVersion(mediaId)
+            true
+        }.getOrDefault(false)
+    }
+
+    suspend fun resetAutoCover(mediaId: String): Boolean = withContext(Dispatchers.IO) {
+        val encFile = getEncryptedMediaFile(mediaId)
+        if (!encFile.exists()) return@withContext false
+        val retriever = MediaMetadataRetriever()
+        val ds = VaultEncryptedMediaDataSource(encFile, keyManager.session)
+        try {
+            retriever.setDataSource(ds)
+            val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L
+            val best = pickSmartNonBlackFrame(retriever, duration) ?: return@withContext false
+            try {
+                setCustomCoverFromBitmap(mediaId, best)
+            } finally {
+                best.recycle()
+            }
+        } catch (_: Exception) {
+            false
+        } finally {
+            runCatching { retriever.release() }
+            runCatching { ds.close() }
+        }
+    }
+
+    /**
+     * Extracts up to [count] small preview frames directly from an encrypted `.vlt` video in RAM
+     * for the Cover Frame Scrubber Sheet (zero plaintext files written).
+     */
+    suspend fun extractCoverFilmstrip(mediaId: String, count: Int = 10): List<Pair<Long, Bitmap>> =
+        withContext(Dispatchers.IO) {
+            val encFile = getEncryptedMediaFile(mediaId)
+            if (!encFile.exists()) return@withContext emptyList()
+            val retriever = MediaMetadataRetriever()
+            val ds = VaultEncryptedMediaDataSource(encFile, keyManager.session)
+            val result = ArrayList<Pair<Long, Bitmap>>()
+            try {
+                retriever.setDataSource(ds)
+                val dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull() ?: 0L
+                val safeCount = count.coerceIn(4, 16)
+                for (i in 0 until safeCount) {
+                    val fraction = (i + 0.5f) / safeCount.toFloat()
+                    val posMs = if (dur > 0L) (dur * fraction).toLong() else 0L
+                    val frame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                        retriever.getScaledFrameAtTime(
+                            posMs * 1000L,
+                            MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                            240,
+                            240,
+                        )
+                    } else {
+                        retriever.getFrameAtTime(posMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    }
+                    if (frame != null) {
+                        result.add(posMs to frame)
+                    }
+                    if (dur <= 0L) break
+                }
+            } catch (_: Exception) {
+                // Return whatever frames succeeded
+            } finally {
+                runCatching { retriever.release() }
+                runCatching { ds.close() }
+            }
+            result
+        }
+
     suspend fun deleteCompletely(item: VaultMediaEntity) = withContext(Dispatchers.IO) {
         getEncryptedMediaFile(item.id).delete()
         getEncryptedThumbFile(item.id).delete()
         getEncryptedSpriteFile(item.id).delete()
+        bookmarkDao.deleteByMediaId(item.id)
         if (!keyManager.session.isDecoyMode && (item.driveMediaFileId != null || item.driveThumbFileId != null)) {
             dao.markDeleted(item.id)
         } else {
@@ -536,16 +728,7 @@ class VaultMediaRepository(
                 ?.toIntOrNull() ?: 0
             val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
                 ?.toIntOrNull() ?: 0
-            val frame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                retriever.getScaledFrameAtTime(
-                    -1L,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    THUMB_MAX_DIM,
-                    THUMB_MAX_DIM,
-                )
-            } else {
-                retriever.frameAtTime
-            }
+            val frame = pickSmartNonBlackFrame(retriever, duration)
             val thumbBytes = frame?.let { bmp ->
                 try {
                     compressThumbnail(bmp)
@@ -559,6 +742,89 @@ class VaultMediaRepository(
         } finally {
             runCatching { retriever.release() }
         }
+    }
+
+    /**
+     * Samples candidate timestamps (10%, 22%, 38%) and chooses the sharpest non-black,
+     * non-overexposed frame so imported/downloaded videos avoid ugly black intro covers.
+     */
+    private fun pickSmartNonBlackFrame(retriever: MediaMetadataRetriever, durationMs: Long): Bitmap? {
+        val candidateUs = if (durationMs > 3_000L) {
+            listOf(
+                (durationMs * 0.10).toLong() * 1000L,
+                (durationMs * 0.22).toLong() * 1000L,
+                (durationMs * 0.38).toLong() * 1000L,
+            )
+        } else {
+            listOf(-1L)
+        }
+        var bestFrame: Bitmap? = null
+        var bestScore = Double.NEGATIVE_INFINITY
+        for (tsUs in candidateUs) {
+            val bmp = try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    retriever.getScaledFrameAtTime(
+                        tsUs,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                        THUMB_MAX_DIM,
+                        THUMB_MAX_DIM,
+                    )
+                } else {
+                    retriever.getFrameAtTime(tsUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                }
+            } catch (_: Exception) {
+                null
+            } ?: continue
+
+            val score = scoreCoverFrameQuality(bmp)
+            if (score > bestScore) {
+                bestFrame?.recycle()
+                bestFrame = bmp
+                bestScore = score
+            } else {
+                bmp.recycle()
+            }
+        }
+        return bestFrame
+    }
+
+    private fun scoreCoverFrameQuality(bitmap: Bitmap): Double {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 2 || h <= 2) return -1000.0
+        val stepX = (w / 24).coerceAtLeast(1)
+        val stepY = (h / 24).coerceAtLeast(1)
+        var sumLuma = 0.0
+        var sumEdge = 0.0
+        var count = 0
+        var prevLuma = 0.0
+        var y = 0
+        while (y < h) {
+            var x = 0
+            while (x < w) {
+                val px = bitmap.getPixel(x, y)
+                val r = (px shr 16) and 0xFF
+                val g = (px shr 8) and 0xFF
+                val b = px and 0xFF
+                val luma = 0.299 * r + 0.587 * g + 0.114 * b
+                sumLuma += luma
+                if (count > 0) sumEdge += kotlin.math.abs(luma - prevLuma)
+                prevLuma = luma
+                count++
+                x += stepX
+            }
+            y += stepY
+        }
+        if (count == 0) return -1000.0
+        val avgLuma = sumLuma / count
+        val avgEdge = sumEdge / count
+        val exposurePenalty = when {
+            avgLuma < 18.0 -> -200.0 // Reject black intro frames
+            avgLuma > 240.0 -> -180.0 // Reject pure white flash frames
+            avgLuma < 35.0 -> -40.0
+            else -> 0.0
+        }
+        return avgEdge + exposurePenalty
     }
 
     private fun extractPhotoMetaFromUri(uri: Uri): MediaMeta {
