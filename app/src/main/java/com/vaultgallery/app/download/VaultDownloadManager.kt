@@ -499,9 +499,12 @@ class VaultDownloadManager(
                 it.copy(status = DownloadTaskStatus.DOWNLOADING, statusLine = "正在解析并拉取媒体流...")
             }
 
+            val resultPathFile = File(taskTempDir, "output_filepath.txt")
             val request = YoutubeDLRequest(task.url).apply {
                 addOption("--no-mtime")
                 addOption("--no-playlist")
+                addOption("--newline")
+                addOption("--progress")
                 if (settings.downloadConcurrentFragments > 1) {
                     addOption("--concurrent-fragments", settings.downloadConcurrentFragments)
                 }
@@ -511,7 +514,8 @@ class VaultDownloadManager(
                 addOption("-P", outputDir.absolutePath)
                 addOption("-P", "temp:${taskTempDir.absolutePath}")
                 addOption("-o", "%(title).120B [%(id)s].%(ext)s")
-                addOption("--print", "after_move:filepath")
+                // Use --print-to-file instead of --print so yt-dlp does NOT enter --quiet mode and streams live progress!
+                addCommands(listOf("--print-to-file", "after_move:filepath", resultPathFile.absolutePath))
 
                 if (settings.downloadUseArchive) {
                     val archiveFile = File(context.filesDir, "ytdlp_archive.txt")
@@ -526,17 +530,20 @@ class VaultDownloadManager(
                         addOption("--merge-output-format", "mp4")
                     }
                 } else {
+                    // Match Seal's format sorting (`-S proto,vcodec:h264,ext:mp4:m4a`) instead of forcing
+                    // `-f bestvideo+bestaudio`, so X/Twitter & Douyin grab fast direct progressive HTTPS MP4
+                    // instead of stalling on hundreds of segmented HLS chunks!
                     when (task.quality) {
                         DownloadQualityPreset.BEST -> {
-                            addOption("-f", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best")
+                            addOption("-S", "proto,vcodec:h264,ext:mp4:m4a")
                             addOption("--merge-output-format", "mp4")
                         }
                         DownloadQualityPreset.P1080 -> {
-                            addOption("-f", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best")
+                            addOption("-S", "res:1080,proto,vcodec:h264,ext:mp4:m4a")
                             addOption("--merge-output-format", "mp4")
                         }
                         DownloadQualityPreset.P720 -> {
-                            addOption("-f", "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]/best")
+                            addOption("-S", "res:720,proto,vcodec:h264,ext:mp4:m4a")
                             addOption("--merge-output-format", "mp4")
                         }
                         DownloadQualityPreset.AUDIO_ONLY -> {
@@ -589,10 +596,15 @@ class VaultDownloadManager(
                 }
             }
 
-            val printedPath = response.out
-                .lineSequence()
-                .map { it.trim() }
-                .lastOrNull { it.startsWith("/") && File(it).isFile }
+            val printedPath = runCatching {
+                resultPathFile.takeIf { it.isFile }?.readLines()
+                    ?.map { it.trim() }
+                    ?.lastOrNull { it.startsWith("/") && File(it).isFile }
+            }.getOrNull()
+                ?: response.out
+                    .lineSequence()
+                    .map { it.trim() }
+                    .lastOrNull { it.startsWith("/") && File(it).isFile }
 
             val outputFile: File? = printedPath?.let(::File)?.takeIf { it.isFile }
                 ?: outputDir.listFiles()
