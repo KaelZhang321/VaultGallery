@@ -440,6 +440,53 @@ class VaultMediaRepository(
         FreeSpaceSummary(freedCount = freedCount, freedBytes = freedBytes)
     }
 
+    /**
+     * Only frees local encrypted copies whose Drive file ID has been explicitly verified
+     * during the latest cloud integrity check. Unverified files are untouched.
+     */
+    suspend fun freeVerifiedSyncedLocalCopies(verifiedDriveFileIds: Set<String>): FreeSpaceSummary =
+        withContext(Dispatchers.IO) {
+            if (verifiedDriveFileIds.isEmpty()) return@withContext FreeSpaceSummary(0, 0L)
+            val synced = dao.getSyncedLocalItems()
+            var freedCount = 0
+            var freedBytes = 0L
+            for (item in synced) {
+                val fid = item.driveMediaFileId ?: continue
+                if (fid !in verifiedDriveFileIds) continue
+                val file = getEncryptedMediaFile(item.id)
+                if (file.exists()) {
+                    val len = file.length()
+                    if (file.delete()) {
+                        dao.updateSyncState(item.id, SyncStatus.CLOUD_ONLY, error = null)
+                        freedCount++
+                        freedBytes += len
+                    }
+                }
+            }
+            FreeSpaceSummary(freedCount = freedCount, freedBytes = freedBytes)
+        }
+
+    suspend fun estimateVerifiedReclaimableLocalStats(verifiedDriveFileIds: Set<String>): Pair<Int, Long> =
+        withContext(Dispatchers.IO) {
+            if (verifiedDriveFileIds.isEmpty()) return@withContext 0 to 0L
+            var count = 0
+            var bytes = 0L
+            for (item in dao.getSyncedLocalItems()) {
+                val fid = item.driveMediaFileId ?: continue
+                if (fid !in verifiedDriveFileIds) continue
+                val file = getEncryptedMediaFile(item.id)
+                if (file.exists()) {
+                    count++
+                    bytes += file.length()
+                }
+            }
+            count to bytes
+        }
+
+    suspend fun computeLocalEncryptedMediaBytes(): Long = withContext(Dispatchers.IO) {
+        keyManager.getMediaDir().listFiles()?.sumOf { if (it.isFile) it.length() else 0L } ?: 0L
+    }
+
     suspend fun estimateReclaimableLocalBytes(): Long = withContext(Dispatchers.IO) {
         dao.getSyncedLocalItems().sumOf { item ->
             val file = getEncryptedMediaFile(item.id)

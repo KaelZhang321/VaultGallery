@@ -7,6 +7,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.vaultgallery.app.crypto.ChunkedAesGcmCrypto
+import com.vaultgallery.app.crypto.VaultKeyHeader
 import com.vaultgallery.app.crypto.VaultKeyManager
 import com.vaultgallery.app.data.CloudFolderItem
 import com.vaultgallery.app.data.CloudManifest
@@ -24,9 +25,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.security.MessageDigest
+import java.util.Base64
 
 data class SyncProgressState(
     val isSyncing: Boolean = false,
@@ -42,6 +46,41 @@ data class SyncSummary(
     val deletedRemoteCount: Int = 0,
     val failedCount: Int = 0,
     val errorMessage: String? = null,
+)
+
+data class BackupVerificationReport(
+    val verifiedAt: Long = 0L,
+    val totalCloudTracked: Int = 0,
+    val verifiedCount: Int = 0,
+    val missingIds: List<String> = emptyList(),
+    val pendingUploadCount: Int = 0,
+    val errorCount: Int = 0,
+    val keyHeaderPresent: Boolean = false,
+    val manifestPresent: Boolean = false,
+    val errorMessage: String? = null,
+) {
+    val allHealthy: Boolean
+        get() = errorMessage == null && keyHeaderPresent && manifestPresent && missingIds.isEmpty()
+}
+
+@Serializable
+data class RecoveryPackEnvelope(
+    val formatVersion: Int = 1,
+    val appId: String = "com.vaultgallery.app",
+    val createdAt: Long = System.currentTimeMillis(),
+    val itemCount: Int = 0,
+    val folderCount: Int = 0,
+    val keyHeaderJson: String,
+    val encryptedManifestBase64: String,
+    val sha256Checksum: String,
+)
+
+data class RecoveryPackVerifyResult(
+    val valid: Boolean,
+    val createdAt: Long = 0L,
+    val itemCount: Int = 0,
+    val folderCount: Int = 0,
+    val message: String,
 )
 
 class VaultSyncManager(
@@ -325,6 +364,116 @@ class VaultSyncManager(
         }
     }
 
+    /**
+     * Performs a real integrity audit against live Google Drive `appDataFolder` objects:
+     * verifies `vault_key_header.json`, `vault_manifest.vlt`, and every uploaded item's remote presence & non-zero size.
+     */
+    suspend fun verifyCloudBackupIntegrity(
+        explicitAccessToken: String? = null,
+    ): BackupVerificationReport = withContext(Dispatchers.IO) {
+        if (!keyManager.session.isUnlocked.value || keyManager.session.isDecoyMode) {
+            return@withContext BackupVerificationReport(errorMessage = "当前模式未启用云端校验")
+        }
+        val token = explicitAccessToken ?: authManager.getAccessTokenSilently()
+            ?: return@withContext BackupVerificationReport(errorMessage = "需要重新授权 Google Drive 后再执行校验")
+
+        try {
+            _syncState.value = SyncProgressState(isSyncing = true, statusText = "正在校验云端备份对象完整性...")
+            val remoteFiles = driveClient.listFiles(token)
+            val remoteById = remoteFiles.associateBy { it.id }
+            val remoteNames = remoteFiles.map { it.name }.toSet()
+
+            val keyHeaderOk = VaultKeyManager.KEY_HEADER_FILE_NAME in remoteNames
+            val manifestOk = MANIFEST_FILE_NAME in remoteNames
+
+            val activeItems = dao.getAllActive()
+            val cloudTracked = activeItems.filter { !it.driveMediaFileId.isNullOrBlank() }
+            val pendingUpload = activeItems.count { it.syncStatus == SyncStatus.LOCAL_ONLY || it.syncStatus == SyncStatus.UPLOADING }
+            val errorCount = activeItems.count { it.syncStatus == SyncStatus.ERROR }
+
+            val verifiedDriveIds = LinkedHashSet<String>()
+            val missingItemIds = ArrayList<String>()
+            for (item in cloudTracked) {
+                val fid = item.driveMediaFileId ?: continue
+                val remote = remoteById[fid]
+                val remoteSize = remote?.size?.toLongOrNull() ?: 0L
+                if (remote != null && (remoteSize > 0L || item.sizeBytes == 0L)) {
+                    verifiedDriveIds.add(fid)
+                } else {
+                    missingItemIds.add(item.id)
+                }
+            }
+
+            val now = System.currentTimeMillis()
+            preferences.saveBackupVerificationSnapshot(verifiedAt = now, verifiedIds = verifiedDriveIds)
+            _syncState.value = SyncProgressState(
+                isSyncing = false,
+                statusText = if (missingItemIds.isEmpty() && keyHeaderOk && manifestOk) {
+                    "校验通过（${verifiedDriveIds.size}/${cloudTracked.size}）"
+                } else {
+                    "发现 ${missingItemIds.size} 项云端对象异常"
+                },
+            )
+            BackupVerificationReport(
+                verifiedAt = now,
+                totalCloudTracked = cloudTracked.size,
+                verifiedCount = verifiedDriveIds.size,
+                missingIds = missingItemIds,
+                pendingUploadCount = pendingUpload,
+                errorCount = errorCount,
+                keyHeaderPresent = keyHeaderOk,
+                manifestPresent = manifestOk,
+            )
+        } catch (e: Exception) {
+            val msg = e.localizedMessage ?: "云端完整性检查失败"
+            _syncState.value = SyncProgressState(isSyncing = false, lastError = msg)
+            BackupVerificationReport(errorMessage = msg)
+        }
+    }
+
+    /**
+     * Generates a self-verifying encrypted recovery pack containing the PBKDF2 key envelope
+     * and AES-256-GCM encrypted media index (does NOT contain raw video binaries; requires master password).
+     */
+    suspend fun buildEncryptedRecoveryPackBytes(): Result<ByteArray> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!keyManager.session.isUnlocked.value || keyManager.session.isDecoyMode) {
+                throw IllegalStateException("仅真实保险箱解锁状态可导出加密恢复包")
+            }
+            val keyHeaderJson = keyManager.readKeyHeaderJsonOrNull()
+                ?: throw IllegalStateException("本地主密钥头缺失")
+            val folders = folderDao.getAllFolders().map(CloudFolderItem::fromEntity)
+            val activeItems = dao.getAllActive().mapNotNull(CloudManifestItem::fromEntity)
+            val manifest = CloudManifest(
+                version = 2,
+                updatedAt = System.currentTimeMillis(),
+                folders = folders,
+                items = activeItems,
+            )
+            val manifestPlain = json.encodeToString(manifest).toByteArray(Charsets.UTF_8)
+            val tmpEnc = File(context.cacheDir, "recovery_manifest_${System.currentTimeMillis()}.vlt")
+            val encBytes = try {
+                keyManager.session.withVmk { vmk ->
+                    ChunkedAesGcmCrypto.encryptBytes(manifestPlain, tmpEnc, vmk)
+                }
+                tmpEnc.readBytes()
+            } finally {
+                tmpEnc.delete()
+            }
+            val manifestB64 = Base64.getEncoder().encodeToString(encBytes)
+            val checksum = computeRecoveryChecksum(keyHeaderJson, manifestB64)
+            val envelope = RecoveryPackEnvelope(
+                createdAt = System.currentTimeMillis(),
+                itemCount = activeItems.size,
+                folderCount = folders.size,
+                keyHeaderJson = keyHeaderJson,
+                encryptedManifestBase64 = manifestB64,
+                sha256Checksum = checksum,
+            )
+            json.encodeToString(envelope).toByteArray(Charsets.UTF_8)
+        }
+    }
+
     suspend fun enqueueAutoBackupIfEnabled() {
         if (keyManager.session.isDecoyMode) return
         val settings = preferences.snapshot()
@@ -350,5 +499,57 @@ class VaultSyncManager(
     companion object {
         const val MANIFEST_FILE_NAME = "vault_manifest.vlt"
         private const val UNIQUE_BACKUP_WORK_NAME = "vault_cloud_backup"
+        private val verifyJson = Json { ignoreUnknownKeys = true }
+
+        internal fun computeRecoveryChecksum(keyHeaderJson: String, encryptedManifestBase64: String): String {
+            val md = MessageDigest.getInstance("SHA-256")
+            md.update(keyHeaderJson.toByteArray(Charsets.UTF_8))
+            md.update(0)
+            md.update(encryptedManifestBase64.toByteArray(Charsets.UTF_8))
+            return md.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        fun verifyRecoveryPackBytes(rawBytes: ByteArray): RecoveryPackVerifyResult {
+            return runCatching {
+                val env = verifyJson.decodeFromString<RecoveryPackEnvelope>(rawBytes.toString(Charsets.UTF_8))
+                val expected = computeRecoveryChecksum(env.keyHeaderJson, env.encryptedManifestBase64)
+                if (!expected.equals(env.sha256Checksum, ignoreCase = true)) {
+                    return RecoveryPackVerifyResult(
+                        valid = false,
+                        message = "校验失败：恢复包 SHA-256 校验和不匹配，文件可能已损坏或被篡改",
+                    )
+                }
+                // Validate PBKDF2 key envelope structure
+                val parsedHeader = verifyJson.decodeFromString<VaultKeyHeader>(env.keyHeaderJson)
+                if (parsedHeader.wrappedVmkCiphertextBase64.isBlank() ||
+                    parsedHeader.wrappedVmkIvBase64.isBlank() ||
+                    parsedHeader.saltBase64.isBlank()
+                ) {
+                    return RecoveryPackVerifyResult(
+                        valid = false,
+                        message = "校验失败：主密钥信封字段不完整",
+                    )
+                }
+                val manifestBytes = Base64.getDecoder().decode(env.encryptedManifestBase64)
+                if (manifestBytes.size < ChunkedAesGcmCrypto.HEADER_SIZE) {
+                    return RecoveryPackVerifyResult(
+                        valid = false,
+                        message = "校验失败：加密索引段长度异常",
+                    )
+                }
+                RecoveryPackVerifyResult(
+                    valid = true,
+                    createdAt = env.createdAt,
+                    itemCount = env.itemCount,
+                    folderCount = env.folderCount,
+                    message = "恢复包完整有效（包含主密钥信封与 ${env.itemCount} 条云端索引、${env.folderCount} 个文件夹）",
+                )
+            }.getOrElse { err ->
+                RecoveryPackVerifyResult(
+                    valid = false,
+                    message = "无法解析恢复包：${err.localizedMessage ?: "格式无效"}",
+                )
+            }
+        }
     }
 }

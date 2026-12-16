@@ -115,11 +115,17 @@ import com.vaultgallery.app.data.VaultFolderEntity
 import com.vaultgallery.app.data.VaultMediaEntity
 import com.vaultgallery.app.media.LocalVideoThumbnail
 import com.vaultgallery.app.media.VaultEncryptedImage
+import com.vaultgallery.app.ui.DurationFilter
 import com.vaultgallery.app.ui.ImportProgress
 import com.vaultgallery.app.ui.MediaFilter
 import com.vaultgallery.app.ui.MediaSortOrder
+import com.vaultgallery.app.ui.TaskCenterSummary
 import com.vaultgallery.app.ui.UnifiedLibraryItem
+import com.vaultgallery.app.ui.theme.DestructiveConfirmDialog
+import com.vaultgallery.app.ui.theme.MediaStatusChip
+import com.vaultgallery.app.ui.theme.MediaStatusKind
 import com.vaultgallery.app.ui.theme.ObsidianBackdrop
+import com.vaultgallery.app.ui.theme.TaskStatusButton
 import com.vaultgallery.app.ui.theme.VaultTheme
 import java.io.File
 import java.util.Locale
@@ -135,11 +141,13 @@ fun VaultGridScreen(
     selectedFolderId: String?,
     filter: MediaFilter,
     sortOrder: MediaSortOrder,
+    durationFilter: DurationFilter = DurationFilter.ALL,
     layoutMode: GalleryLayoutMode,
     reclaimableLocalBytes: Long,
     importProgress: ImportProgress,
     syncState: SyncProgressState,
     activeDownloadCount: Int,
+    taskSummary: TaskCenterSummary = TaskCenterSummary(),
     driveConnected: Boolean,
     isDecoyMode: Boolean,
     sealScanResult: SealScanResult?,
@@ -151,12 +159,16 @@ fun VaultGridScreen(
     thumbFileFor: (String) -> File,
     onOpenSettings: () -> Unit,
     onOpenDownloads: () -> Unit,
+    onOpenSearch: () -> Unit = {},
+    onOpenTaskCenter: () -> Unit = {},
+    onOpenBackupCenter: () -> Unit = {},
     onSearchQueryChange: (String) -> Unit,
     onSelectFolder: (String?) -> Unit,
     onCreateFolder: (String) -> Unit,
     onDeleteFolder: (VaultFolderEntity) -> Unit,
     onFilterChange: (MediaFilter) -> Unit,
     onSortChange: (MediaSortOrder) -> Unit,
+    onDurationFilterChange: (DurationFilter) -> Unit = {},
     onCycleLayoutMode: () -> Unit,
     onImportClick: () -> Unit,
     onRefreshSeal: () -> Unit,
@@ -180,7 +192,8 @@ fun VaultGridScreen(
     var selectedKeys by remember { mutableStateOf(setOf<String>()) }
     var showSearchBar by remember { mutableStateOf(searchQuery.isNotEmpty()) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
-    var showSortMenu by remember { mutableStateOf(false) }
+    var showExportConfirm by remember { mutableStateOf(false) }
+    var showSortSheet by remember { mutableStateOf(false) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var folderToDelete by remember { mutableStateOf<VaultFolderEntity?>(null) }
     var showMoveFolderDialog by remember { mutableStateOf(false) }
@@ -264,10 +277,7 @@ fun VaultGridScreen(
                                     Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = "移入文件夹")
                                 }
                                 IconButton(
-                                    onClick = {
-                                        onBatchExport(selectedVaultItems)
-                                        selectedKeys = emptySet()
-                                    }
+                                    onClick = { showExportConfirm = true }
                                 ) {
                                     Icon(Icons.Default.IosShare, contentDescription = "导出到系统相册")
                                 }
@@ -316,16 +326,11 @@ fun VaultGridScreen(
                             }
                         },
                         actions = {
-                            IconButton(
-                                onClick = {
-                                    showSearchBar = !showSearchBar
-                                    if (!showSearchBar) onSearchQueryChange("")
-                                }
-                            ) {
+                            IconButton(onClick = onOpenSearch) {
                                 Icon(
-                                    imageVector = if (showSearchBar) Icons.Default.Close else Icons.Default.Search,
-                                    contentDescription = "搜索视频",
-                                    tint = if (showSearchBar) colors.accent else colors.textPrimary,
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = "全局搜索",
+                                    tint = colors.textPrimary,
                                 )
                             }
                             IconButton(onClick = onCycleLayoutMode) {
@@ -336,65 +341,20 @@ fun VaultGridScreen(
                                 }
                                 Icon(layoutIcon, contentDescription = "切换视图模式", tint = colors.accent)
                             }
-                            if (!isDecoyMode) {
-                                IconButton(onClick = onRefreshSeal, enabled = !isScanningSeal) {
-                                    if (isScanningSeal) {
-                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                    } else {
-                                        Icon(Icons.Default.Refresh, contentDescription = "刷新目录")
-                                    }
-                                }
+                            IconButton(onClick = { showSortSheet = true }) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.Sort,
+                                    contentDescription = "排序与时长筛选",
+                                    tint = if (durationFilter != DurationFilter.ALL) colors.accent else colors.textPrimary,
+                                )
                             }
-                            if (!isDecoyMode && reclaimableLocalBytes > 0L) {
-                                IconButton(onClick = { showFreeSpaceDialog = true }) {
-                                    Icon(
-                                        Icons.Default.CleaningServices,
-                                        contentDescription = "一键释放已备份本地空间",
-                                        tint = colors.warning,
-                                    )
-                                }
-                            }
-                            Box {
-                                IconButton(onClick = { showSortMenu = true }) {
-                                    Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "排序")
-                                }
-                                DropdownMenu(
-                                    expanded = showSortMenu,
-                                    onDismissRequest = { showSortMenu = false },
-                                ) {
-                                    MediaSortOrder.entries.forEach { order ->
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = if (order == sortOrder) "✓ ${order.label}" else order.label,
-                                                    fontWeight = if (order == sortOrder) FontWeight.Bold else FontWeight.Normal,
-                                                )
-                                            },
-                                            onClick = {
-                                                onSortChange(order)
-                                                showSortMenu = false
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-                            // Compact TopBar transfer/sync spinner -> tap for detailed BottomSheet
                             if (!isDecoyMode || importProgress.isImporting) {
-                                IconButton(onClick = { showTransferSheet = true }) {
-                                    if (isAnyTransferActive) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(19.dp),
-                                            strokeWidth = 2.2.dp,
-                                            color = colors.accent,
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = if (effectiveDriveConnected) Icons.Default.CloudSync else Icons.Default.CloudOff,
-                                            contentDescription = "同步与传输详情",
-                                            tint = if (effectiveDriveConnected) colors.accent else colors.textSecondary,
-                                        )
-                                    }
-                                }
+                                TaskStatusButton(
+                                    activeCount = taskSummary.activeCount,
+                                    failedCount = taskSummary.failedCount,
+                                    pendingCount = taskSummary.pendingCount,
+                                    onClick = onOpenTaskCenter,
+                                )
                             }
                             IconButton(onClick = onLockClick) {
                                 Icon(Icons.Default.Lock, contentDescription = "立即锁定")
@@ -577,6 +537,13 @@ fun VaultGridScreen(
                             selected = filter == option,
                             onClick = { onFilterChange(option) },
                             label = { Text(option.label, fontSize = 12.sp) },
+                        )
+                    }
+                    if (durationFilter != DurationFilter.ALL) {
+                        FilterChip(
+                            selected = true,
+                            onClick = { onDurationFilterChange(DurationFilter.ALL) },
+                            label = { Text("${durationFilter.label} ×", fontSize = 12.sp) },
                         )
                     }
                 }
@@ -852,25 +819,127 @@ fun VaultGridScreen(
         }
     }
 
-    if (showDeleteConfirm) {
-        AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("确认彻底删除？") },
-            text = { Text("将删除选中的 ${selectedItems.size} 个文件（保险箱文件及/或 Seal 目录磁盘文件），此操作不可撤销。") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDeleteConfirm = false
-                        onBatchDelete(selectedItems)
-                        selectedKeys = emptySet()
+    if (showSortSheet) {
+        val sortSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showSortSheet = false },
+            sheetState = sortSheetState,
+            containerColor = colors.cardSurface,
+            contentColor = colors.textPrimary,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Text(
+                    text = "排序与时长筛选",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("排序方式", style = MaterialTheme.typography.labelLarge, color = colors.textSecondary)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        MediaSortOrder.entries.forEach { order ->
+                            FilterChip(
+                                selected = order == sortOrder,
+                                onClick = { onSortChange(order) },
+                                label = { Text(order.label, fontSize = 12.sp) },
+                            )
+                        }
                     }
-                ) {
-                    Text("确认删除", color = colors.danger)
                 }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("视频时长", style = MaterialTheme.typography.labelLarge, color = colors.textSecondary)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        DurationFilter.entries.forEach { dur ->
+                            FilterChip(
+                                selected = dur == durationFilter,
+                                onClick = { onDurationFilterChange(dur) },
+                                label = { Text(dur.label, fontSize = 12.sp) },
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (!isDecoyMode) {
+                        OutlinedButton(
+                            onClick = {
+                                showSortSheet = false
+                                onRefreshSeal()
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Icon(Icons.Default.Refresh, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("刷新目录", fontSize = 12.sp)
+                        }
+                    }
+                    Button(
+                        onClick = { showSortSheet = false },
+                        modifier = Modifier.weight(1.3f),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text("完成")
+                    }
+                }
+            }
+        }
+    }
+
+    if (showDeleteConfirm) {
+        val totalSelectedBytes = remember(selectedItems) { selectedItems.sumOf { it.sizeBytes } }
+        DestructiveConfirmDialog(
+            title = "彻底删除选中的 ${selectedItems.size} 项？",
+            message = buildString {
+                append("共占用 ${formatFileSize(totalSelectedBytes)}。\n\n")
+                if (selectedVaultItems.isNotEmpty()) {
+                    append("• 将永久删除 ${selectedVaultItems.size} 个加密保险箱文件（同步后云端副本也将清理）\n")
+                }
+                if (selectedSealItems.isNotEmpty()) {
+                    append("• 将永久删除 ${selectedSealItems.size} 个本地目录磁盘文件\n")
+                }
+                append("此操作不可撤销。")
             },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) { Text("取消") }
+            confirmLabel = "彻底删除",
+            onConfirm = {
+                showDeleteConfirm = false
+                onBatchDelete(selectedItems)
+                selectedKeys = emptySet()
             },
+            onDismiss = { showDeleteConfirm = false },
+        )
+    }
+
+    if (showExportConfirm) {
+        val totalExportBytes = remember(selectedVaultItems) { selectedVaultItems.sumOf { it.sizeBytes } }
+        DestructiveConfirmDialog(
+            title = "明文导出 ${selectedVaultItems.size} 项到系统相册？",
+            message = "即将解密导出 ${selectedVaultItems.size} 个文件（${formatFileSize(totalExportBytes)}）到系统相册 Movies/Pictures/VaultGallery 目录。\n\n导出后的文件为明文，其他应用与系统相册将可以直接访问，保险箱内原密文保持不变。",
+            confirmLabel = "确认明文导出",
+            onConfirm = {
+                showExportConfirm = false
+                onBatchExport(selectedVaultItems)
+                selectedKeys = emptySet()
+            },
+            onDismiss = { showExportConfirm = false },
         )
     }
 
@@ -1191,6 +1260,7 @@ private fun UnifiedContinueWatchingSection(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ContinueWatchingCard(
     item: UnifiedLibraryItem,
@@ -1200,49 +1270,72 @@ private fun ContinueWatchingCard(
     onRestartClick: () -> Unit,
 ) {
     val colors = VaultTheme.colors
+    var showMenu by remember { mutableStateOf(false) }
+    val isCloudOnly = item.vaultEntity?.syncStatus == SyncStatus.CLOUD_ONLY
     val progress = if (item.durationMs > 0L) {
         (item.lastPositionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0.03f, 0.99f)
     } else 0f
     val remainingMs = (item.durationMs - item.lastPositionMs).coerceAtLeast(0L)
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = colors.cardSurface,
-        contentColor = colors.textPrimary,
-        shadowElevation = if (colors.isDark) 0.dp else 2.dp,
-        border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.35f)),
-        modifier = Modifier
-            .width(236.dp)
-            .clickable(onClick = onContinueClick),
-    ) {
-        Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .background(colors.thumbnailPlaceholder),
-            ) {
-                val model: Any? = remember(item.key) {
-                    val vault = item.vaultEntity
-                    val seal = item.sealFile
-                    when {
-                        vault != null -> {
-                            val tf = thumbFileFor(vault.id)
-                            if (tf.exists()) VaultEncryptedImage(file = tf) else null
+    Box {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = colors.cardSurface,
+            contentColor = colors.textPrimary,
+            shadowElevation = if (colors.isDark) 0.dp else 2.dp,
+            border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.35f)),
+            modifier = Modifier
+                .width(236.dp)
+                .combinedClickable(
+                    onClick = onContinueClick,
+                    onLongClick = { showMenu = true },
+                ),
+        ) {
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .background(colors.thumbnailPlaceholder),
+                ) {
+                    val model: Any? = remember(item.key) {
+                        val vault = item.vaultEntity
+                        val seal = item.sealFile
+                        when {
+                            vault != null -> {
+                                val tf = thumbFileFor(vault.id)
+                                if (tf.exists()) VaultEncryptedImage(file = tf) else null
+                            }
+                            seal != null -> LocalVideoThumbnail(file = seal.file, lastModified = seal.lastModified)
+                            else -> null
                         }
-                        seal != null -> LocalVideoThumbnail(file = seal.file, lastModified = seal.lastModified)
-                        else -> null
                     }
-                }
-                if (model != null) {
-                    AsyncImage(
-                        model = model,
-                        imageLoader = imageLoader,
-                        contentDescription = item.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
+                    if (model != null) {
+                        AsyncImage(
+                            model = model,
+                            imageLoader = imageLoader,
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    if (isCloudOnly) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color.Black.copy(alpha = 0.68f),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(6.dp),
+                        ) {
+                            Text(
+                                text = "云端播放",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1315,18 +1408,38 @@ private fun ContinueWatchingCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(
-                    onClick = onRestartClick,
-                    modifier = Modifier.size(28.dp),
-                ) {
-                    Icon(
-                        Icons.Default.Replay,
-                        contentDescription = "重置进度从头播放",
-                        tint = colors.textSecondary,
-                        modifier = Modifier.size(16.dp),
-                    )
+                    IconButton(
+                        onClick = onRestartClick,
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.Replay,
+                            contentDescription = "重置进度从头播放",
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
                 }
             }
+        }
+        DropdownMenu(
+            expanded = showMenu,
+            onDismissRequest = { showMenu = false },
+        ) {
+            DropdownMenuItem(
+                text = { Text("继续播放") },
+                onClick = {
+                    showMenu = false
+                    onContinueClick()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("从头播放") },
+                onClick = {
+                    showMenu = false
+                    onRestartClick()
+                },
+            )
         }
     }
 }
@@ -1826,18 +1939,7 @@ private fun SealUnifiedListCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(5.dp),
-                        color = colors.info.copy(alpha = 0.16f),
-                    ) {
-                        Text(
-                            text = item.sourceBucket,
-                            color = colors.info,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                        )
-                    }
+                    MediaStatusChip(kind = MediaStatusKind.PENDING_ENCRYPT)
                     Text(formatFileSize(item.sizeBytes), color = colors.textSecondary, fontSize = 11.sp)
                 }
             }

@@ -6,8 +6,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.vaultgallery.app.AppContainer
+import com.vaultgallery.app.cloud.BackupVerificationReport
 import com.vaultgallery.app.cloud.DriveAuthResult
+import com.vaultgallery.app.cloud.RecoveryPackVerifyResult
 import com.vaultgallery.app.cloud.SyncProgressState
+import com.vaultgallery.app.cloud.VaultSyncManager
 import com.vaultgallery.app.crypto.VaultMode
 import com.vaultgallery.app.data.GalleryLayoutMode
 import com.vaultgallery.app.data.LocalMediaMetaEntity
@@ -27,6 +30,7 @@ import com.vaultgallery.app.data.VaultMediaEntity
 import com.vaultgallery.app.data.VaultSettingsState
 import com.vaultgallery.app.download.DownloadQualityPreset
 import com.vaultgallery.app.download.DownloadTaskState
+import com.vaultgallery.app.download.DownloadTaskStatus
 import com.vaultgallery.app.download.VideoPreviewInfo
 import com.vaultgallery.app.download.WebViewCookieExtractor
 import com.vaultgallery.app.media.VideoFrameCapturer
@@ -70,6 +74,41 @@ enum class MediaSortOrder(val label: String) {
     NAME_ASC("名称 A-Z"),
 }
 
+enum class DurationFilter(val label: String) {
+    ALL("不限时长"),
+    UNDER_1M("< 1 分钟"),
+    MIN_1_TO_10("1 - 10 分钟"),
+    MIN_10_TO_30("10 - 30 分钟"),
+    OVER_30M("30 分钟+"),
+}
+
+data class StorageBreakdownState(
+    val isComputing: Boolean = true,
+    val localEncryptedBytes: Long = 0L,
+    val localEncryptedCount: Int = 0,
+    val cloudOnlyBytes: Long = 0L,
+    val cloudOnlyCount: Int = 0,
+    val pendingPlaintextBytes: Long = 0L,
+    val pendingPlaintextCount: Int = 0,
+    val remoteCacheBytes: Long = 0L,
+    val tmpJunkBytes: Long = 0L,
+    val tmpJunkCount: Int = 0,
+    val verifiedReclaimableBytes: Long = 0L,
+    val verifiedReclaimableCount: Int = 0,
+    val unverifiedSyncedCount: Int = 0,
+) {
+    val totalManagedBytes: Long
+        get() = localEncryptedBytes + pendingPlaintextBytes + remoteCacheBytes + tmpJunkBytes
+}
+
+data class TaskCenterSummary(
+    val activeCount: Int = 0,
+    val pendingCount: Int = 0,
+    val failedCount: Int = 0,
+) {
+    val hasAttention: Boolean get() = activeCount > 0 || pendingCount > 0 || failedCount > 0
+}
+
 enum class FeedSourceFilter(val label: String) {
     ALL("全部"),
     SEAL("Seal"),
@@ -109,6 +148,7 @@ data class UnifiedVideoItem(
 enum class DriveAuthAction {
     CONNECT_AND_SYNC,
     RESTORE_LOOKUP,
+    VERIFY_BACKUP,
 }
 
 data class ImportProgress(
@@ -160,6 +200,9 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
 
     private val _sortOrder = MutableStateFlow(MediaSortOrder.IMPORTED_DESC)
     val sortOrder: StateFlow<MediaSortOrder> = _sortOrder.asStateFlow()
+
+    private val _durationFilter = MutableStateFlow(DurationFilter.ALL)
+    val durationFilter: StateFlow<DurationFilter> = _durationFilter.asStateFlow()
 
     private val _selectedFolderId = MutableStateFlow<String?>(null)
     val selectedFolderId: StateFlow<String?> = _selectedFolderId.asStateFlow()
@@ -275,6 +318,21 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
     private val _remoteCacheBytes = MutableStateFlow(0L)
     val remoteCacheBytes: StateFlow<Long> = _remoteCacheBytes.asStateFlow()
 
+    private val _storageBreakdown = MutableStateFlow(StorageBreakdownState(isComputing = true))
+    val storageBreakdown: StateFlow<StorageBreakdownState> = _storageBreakdown.asStateFlow()
+
+    private val _lastBackupReport = MutableStateFlow<BackupVerificationReport?>(null)
+    val lastBackupReport: StateFlow<BackupVerificationReport?> = _lastBackupReport.asStateFlow()
+
+    private val _isVerifyingBackup = MutableStateFlow(false)
+    val isVerifyingBackup: StateFlow<Boolean> = _isVerifyingBackup.asStateFlow()
+
+    private val _backupActivityLog = MutableStateFlow<List<String>>(emptyList())
+    val backupActivityLog: StateFlow<List<String>> = _backupActivityLog.asStateFlow()
+
+    private val _libraryInitialized = MutableStateFlow(false)
+    val libraryInitialized: StateFlow<Boolean> = _libraryInitialized.asStateFlow()
+
     // Seal hidden folder scanner state (enriched asynchronously with cached duration/resolution)
     private val _rawSealScanResult = MutableStateFlow<SealScanResult?>(null)
     val sealScanResult: StateFlow<SealScanResult?> = combine(
@@ -368,46 +426,82 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val filteredLibraryItems: StateFlow<List<UnifiedLibraryItem>> = combine(
-        allUnifiedLibraryItems,
-        _filter,
-        _sortOrder,
-        _selectedFolderId,
-        _searchQuery,
-    ) { list, f, sort, folderId, query ->
-        val folderFiltered = if (folderId == null) {
-            list
-        } else {
-            list.filter { it.vaultEntity?.folderId == folderId }
-        }
-        val trimmedQuery = query.trim()
-        val queryFiltered = if (trimmedQuery.isEmpty()) {
-            folderFiltered
-        } else {
-            folderFiltered.filter { item ->
-                item.title.contains(trimmedQuery, ignoreCase = true) ||
-                    item.sourceLabel.contains(trimmedQuery, ignoreCase = true) ||
-                    (item.vaultEntity?.tags?.contains(trimmedQuery, ignoreCase = true) == true)
+        combine(
+            allUnifiedLibraryItems,
+            _filter,
+            _sortOrder,
+            _selectedFolderId,
+            _searchQuery,
+        ) { list, f, sort, folderId, query ->
+            val folderFiltered = if (folderId == null) {
+                list
+            } else {
+                list.filter { it.vaultEntity?.folderId == folderId }
             }
-        }
-        val categoryFiltered = when (f) {
-            MediaFilter.ALL -> queryFiltered
-            MediaFilter.VIDEO -> queryFiltered.filter { it.mediaType == MediaType.VIDEO }
-            MediaFilter.PHOTO -> queryFiltered.filter { it.mediaType == MediaType.PHOTO }
-            MediaFilter.SEAL_ONLY -> queryFiltered.filter { !it.isEncryptedVault }
-            MediaFilter.VAULT_ONLY -> queryFiltered.filter { it.isEncryptedVault }
-            MediaFilter.FAVORITE -> queryFiltered.filter { it.isFavorite }
-            MediaFilter.UNFINISHED -> queryFiltered.filter {
-                it.mediaType == MediaType.VIDEO && it.lastPositionMs > 2_000L
+            val trimmedQuery = query.trim()
+            val queryFiltered = if (trimmedQuery.isEmpty()) {
+                folderFiltered
+            } else {
+                folderFiltered.filter { item ->
+                    item.title.contains(trimmedQuery, ignoreCase = true) ||
+                        item.sourceLabel.contains(trimmedQuery, ignoreCase = true) ||
+                        (item.vaultEntity?.tags?.contains(trimmedQuery, ignoreCase = true) == true)
+                }
             }
-            MediaFilter.CLOUD_ONLY -> queryFiltered.filter { it.vaultEntity?.syncStatus == SyncStatus.CLOUD_ONLY }
+            val categoryFiltered = when (f) {
+                MediaFilter.ALL -> queryFiltered
+                MediaFilter.VIDEO -> queryFiltered.filter { it.mediaType == MediaType.VIDEO }
+                MediaFilter.PHOTO -> queryFiltered.filter { it.mediaType == MediaType.PHOTO }
+                MediaFilter.SEAL_ONLY -> queryFiltered.filter { !it.isEncryptedVault }
+                MediaFilter.VAULT_ONLY -> queryFiltered.filter { it.isEncryptedVault }
+                MediaFilter.FAVORITE -> queryFiltered.filter { it.isFavorite }
+                MediaFilter.UNFINISHED -> queryFiltered.filter {
+                    it.mediaType == MediaType.VIDEO && it.lastPositionMs > 2_000L
+                }
+                MediaFilter.CLOUD_ONLY -> queryFiltered.filter { it.vaultEntity?.syncStatus == SyncStatus.CLOUD_ONLY }
+            }
+            Triple(categoryFiltered, sort, Unit)
+        },
+        _durationFilter,
+    ) { (categoryFiltered, sort, _), durFilter ->
+        val durationFiltered = when (durFilter) {
+            DurationFilter.ALL -> categoryFiltered
+            DurationFilter.UNDER_1M -> categoryFiltered.filter { it.mediaType == MediaType.VIDEO && it.durationMs in 1L..59_999L }
+            DurationFilter.MIN_1_TO_10 -> categoryFiltered.filter { it.mediaType == MediaType.VIDEO && it.durationMs in 60_000L..599_999L }
+            DurationFilter.MIN_10_TO_30 -> categoryFiltered.filter { it.mediaType == MediaType.VIDEO && it.durationMs in 600_000L..1_799_999L }
+            DurationFilter.OVER_30M -> categoryFiltered.filter { it.mediaType == MediaType.VIDEO && it.durationMs >= 1_800_000L }
         }
         when (sort) {
-            MediaSortOrder.IMPORTED_DESC -> categoryFiltered.sortedByDescending { it.timestamp }
-            MediaSortOrder.DURATION_DESC -> categoryFiltered.sortedByDescending { it.durationMs }
-            MediaSortOrder.SIZE_DESC -> categoryFiltered.sortedByDescending { it.sizeBytes }
-            MediaSortOrder.NAME_ASC -> categoryFiltered.sortedBy { it.title.lowercase() }
+            MediaSortOrder.IMPORTED_DESC -> durationFiltered.sortedByDescending { it.timestamp }
+            MediaSortOrder.DURATION_DESC -> durationFiltered.sortedByDescending { it.durationMs }
+            MediaSortOrder.SIZE_DESC -> durationFiltered.sortedByDescending { it.sizeBytes }
+            MediaSortOrder.NAME_ASC -> durationFiltered.sortedBy { it.title.lowercase() }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val taskCenterSummary: StateFlow<TaskCenterSummary> = combine(
+        downloadTasks,
+        importProgress,
+        syncState,
+        _isScanningSeal,
+        settings,
+    ) { dlTasks, imp, sync, scanning, st ->
+        val activeDl = dlTasks.count { it.status.isActive }
+        val failedDl = dlTasks.count { it.status == DownloadTaskStatus.FAILED }
+        val pendingEncryptCount = dlTasks.count {
+            it.status == DownloadTaskStatus.COMPLETED && it.autoEncrypt && !it.encryptedIntoVault
+        } + st.pendingAutoEncryptPaths.size
+        val activeOps = activeDl +
+            (if (imp.isImporting) 1 else 0) +
+            (if (sync.isSyncing) 1 else 0) +
+            (if (scanning) 1 else 0)
+        val failedOps = failedDl + (if (!sync.lastError.isNullOrBlank()) 1 else 0)
+        TaskCenterSummary(
+            activeCount = activeOps,
+            pendingCount = pendingEncryptCount,
+            failedCount = failedOps,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TaskCenterSummary())
 
     // Derived directly from allUnifiedLibraryItems so Tab 1 video count === Tab 2 feed video count!
     val allUnifiedVideos: StateFlow<List<UnifiedVideoItem>> = combine(
@@ -462,10 +556,18 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
                 container.encryptedChunkCache.maxCacheBytes = st.remoteCacheLimitMb.toLong() * 1024L * 1024L
             }
         }
-        // Recompute reclaimable local space whenever media changes
+        // Recompute real storage & reclaimable stats whenever media, seal, or verification snapshot changes
         viewModelScope.launch {
-            allMedia.collect {
-                _reclaimableLocalBytes.value = container.repository.estimateReclaimableLocalBytes()
+            combine(
+                allMedia,
+                sealScanResult,
+                settings,
+                _sealTmpJunkSummary,
+            ) { media, seal, st, junk ->
+                _libraryInitialized.value = true
+                Quad(media, seal, st, junk)
+            }.collect {
+                refreshStorageBreakdown()
             }
         }
         // Load cached local video duration/resolution metadata immediately
@@ -512,12 +614,104 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
         _sortOrder.value = order
     }
 
+    fun setDurationFilter(duration: DurationFilter) {
+        _durationFilter.value = duration
+    }
+
     fun selectFolder(folderId: String?) {
         _selectedFolderId.value = folderId
     }
 
     fun setSearchQuery(query: String) {
         _searchQuery.value = query
+    }
+
+    fun addRecentSearch(query: String) {
+        if (query.isBlank()) return
+        viewModelScope.launch { container.preferences.addRecentSearchQuery(query) }
+    }
+
+    fun removeRecentSearch(query: String) {
+        viewModelScope.launch { container.preferences.removeRecentSearchQuery(query) }
+    }
+
+    fun clearRecentSearches() {
+        viewModelScope.launch { container.preferences.clearRecentSearchQueries() }
+    }
+
+    fun setUnifiedFavorite(item: UnifiedVideoItem, favorite: Boolean) {
+        viewModelScope.launch {
+            val vault = item.vaultEntity
+            val seal = item.sealFile
+            when {
+                vault != null -> container.repository.setFavorite(listOf(vault.id), favorite)
+                seal != null -> {
+                    val isFavNow = seal.path in settings.value.favoriteSealPaths
+                    if (favorite != isFavNow) {
+                        container.preferences.toggleFavoriteSealPath(seal.path)
+                    }
+                }
+            }
+        }
+    }
+
+    fun refreshStorageBreakdown() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val media = allMedia.value
+            val st = settings.value
+            val sealItems = sealScanResult.value?.items.orEmpty().filter { !it.alreadyInVault }
+            val junk = _sealTmpJunkSummary.value
+
+            val localEncBytes = container.repository.computeLocalEncryptedMediaBytes()
+            val localEncCount = media.count { it.syncStatus != SyncStatus.CLOUD_ONLY }
+            val cloudOnlyItems = media.filter { it.syncStatus == SyncStatus.CLOUD_ONLY }
+            val cloudOnlyBytes = cloudOnlyItems.sumOf { it.sizeBytes }
+            val pendingPlaintextBytes = sealItems.sumOf { it.sizeBytes }
+            val cacheBytes = container.encryptedChunkCache.getTotalSizeBytes()
+            val (verifiedCount, verifiedBytes) = container.repository
+                .estimateVerifiedReclaimableLocalStats(st.verifiedDriveFileIds)
+            val syncedLocalAll = media.count {
+                it.syncStatus == SyncStatus.SYNCED && !it.driveMediaFileId.isNullOrBlank()
+            }
+            val unverifiedSynced = (syncedLocalAll - verifiedCount).coerceAtLeast(0)
+
+            _reclaimableLocalBytes.value = container.repository.estimateReclaimableLocalBytes()
+            _remoteCacheBytes.value = cacheBytes
+            _storageBreakdown.value = StorageBreakdownState(
+                isComputing = false,
+                localEncryptedBytes = localEncBytes,
+                localEncryptedCount = localEncCount,
+                cloudOnlyBytes = cloudOnlyBytes,
+                cloudOnlyCount = cloudOnlyItems.size,
+                pendingPlaintextBytes = pendingPlaintextBytes,
+                pendingPlaintextCount = sealItems.size,
+                remoteCacheBytes = cacheBytes,
+                tmpJunkBytes = junk.totalBytes,
+                tmpJunkCount = junk.fileCount,
+                verifiedReclaimableBytes = verifiedBytes,
+                verifiedReclaimableCount = verifiedCount,
+                unverifiedSyncedCount = unverifiedSynced,
+            )
+        }
+    }
+
+    fun safeClearCaches() {
+        viewModelScope.launch {
+            val hasActiveDownloads = downloadTasks.value.any { it.status.isActive }
+            var freedBytes = 0L
+            withContext(Dispatchers.IO) {
+                freedBytes += container.encryptedChunkCache.getTotalSizeBytes()
+                container.encryptedChunkCache.clearAll()
+            }
+            if (!hasActiveDownloads && vaultMode.value == VaultMode.REAL) {
+                val cleaned = container.sealRepository.cleanTmpJunk(settings.value.sealDirectoryPath)
+                freedBytes += cleaned.totalBytes
+                _sealTmpJunkSummary.value = container.sealRepository.scanTmpJunk(settings.value.sealDirectoryPath)
+            }
+            refreshStorageBreakdown()
+            val suffix = if (hasActiveDownloads) "（进行中的下载临时文件已保护跳过）" else ""
+            _events.emit(VaultUiEvent.ShowMessage("已安全清理 ${formatFileSize(freedBytes)} 缓存$suffix"))
+        }
     }
 
     fun resetPlaybackPosition(id: String) {
@@ -1383,13 +1577,35 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
                 container.preferences.setDriveConnected(true)
                 val summary = container.syncManager.syncNow(explicitAccessToken = accessToken)
                 if (summary.errorMessage != null) {
+                    appendBackupActivity("云端同步失败：${summary.errorMessage}")
                     _events.emit(VaultUiEvent.ShowMessage("同步失败: ${summary.errorMessage}"))
                 } else {
-                    _events.emit(
-                        VaultUiEvent.ShowMessage(
-                            "同步完成：上传 ${summary.uploadedCount}，拉取 ${summary.restoredCount}，清理 ${summary.deletedRemoteCount}"
-                        )
-                    )
+                    val text = "同步完成：上传 ${summary.uploadedCount}，拉取 ${summary.restoredCount}，清理 ${summary.deletedRemoteCount}"
+                    appendBackupActivity(text)
+                    _events.emit(VaultUiEvent.ShowMessage(text))
+                }
+                refreshStorageBreakdown()
+            }
+            DriveAuthAction.VERIFY_BACKUP -> {
+                _isVerifyingBackup.value = true
+                try {
+                    val report = container.syncManager.verifyCloudBackupIntegrity(explicitAccessToken = accessToken)
+                    _lastBackupReport.value = report
+                    if (report.errorMessage != null) {
+                        appendBackupActivity("完整性校验失败：${report.errorMessage}")
+                        _events.emit(VaultUiEvent.ShowMessage("校验失败：${report.errorMessage}"))
+                    } else if (report.allHealthy) {
+                        val msg = "云端完整性校验通过：${report.verifiedCount}/${report.totalCloudTracked} 个文件已确认存在"
+                        appendBackupActivity(msg)
+                        _events.emit(VaultUiEvent.ShowMessage(msg))
+                    } else {
+                        val msg = "校验完成：已验证 ${report.verifiedCount} 个，发现 ${report.missingIds.size} 个云端缺失项"
+                        appendBackupActivity(msg)
+                        _events.emit(VaultUiEvent.ShowMessage(msg))
+                    }
+                    refreshStorageBreakdown()
+                } finally {
+                    _isVerifyingBackup.value = false
                 }
             }
             DriveAuthAction.RESTORE_LOOKUP -> {
@@ -1454,6 +1670,69 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
 
     fun syncNow() {
         startDriveAuth(DriveAuthAction.CONNECT_AND_SYNC)
+    }
+
+    fun verifyCloudBackup() {
+        if (!settings.value.driveConnected) {
+            viewModelScope.launch {
+                _events.emit(VaultUiEvent.ShowMessage("请先连接 Google Drive 后再执行完整性检查"))
+            }
+            return
+        }
+        startDriveAuth(DriveAuthAction.VERIFY_BACKUP)
+    }
+
+    /**
+     * Safely reclaims local encrypted copies ONLY for files whose Drive IDs passed
+     * the latest cloud integrity check. Blocks unverified items to prevent data loss.
+     */
+    fun freeVerifiedSyncedLocalSpace() {
+        viewModelScope.launch {
+            val verifiedIds = settings.value.verifiedDriveFileIds
+            if (verifiedIds.isEmpty()) {
+                _events.emit(VaultUiEvent.ShowMessage("尚无已通过校验的云端副本，请先执行「完整性检查」后再释放空间"))
+                return@launch
+            }
+            val summary = container.repository.freeVerifiedSyncedLocalCopies(verifiedIds)
+            refreshStorageBreakdown()
+            if (summary.freedCount > 0) {
+                val msg = "已安全释放 ${formatFileSize(summary.freedBytes)}（${summary.freedCount} 个已校验文件转为仅云端流播）"
+                appendBackupActivity(msg)
+                _events.emit(VaultUiEvent.ShowMessage(msg))
+            } else {
+                _events.emit(VaultUiEvent.ShowMessage("没有可安全释放的已校验本地副本"))
+            }
+        }
+    }
+
+    fun exportRecoveryPack(onResult: (Result<ByteArray>) -> Unit) {
+        viewModelScope.launch {
+            val result = container.syncManager.buildEncryptedRecoveryPackBytes()
+            result.onSuccess {
+                appendBackupActivity("已导出加密恢复包（${formatFileSize(it.size.toLong())}）")
+            }.onFailure { err ->
+                _events.emit(VaultUiEvent.ShowMessage("导出恢复包失败：${err.localizedMessage ?: "未知错误"}"))
+            }
+            onResult(result)
+        }
+    }
+
+    fun verifyRecoveryPack(rawBytes: ByteArray, onResult: (RecoveryPackVerifyResult) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = VaultSyncManager.verifyRecoveryPackBytes(rawBytes)
+            withContext(Dispatchers.Main) {
+                appendBackupActivity(if (res.valid) "恢复包验证通过（${res.itemCount} 条索引）" else "恢复包验证失败：${res.message}")
+                onResult(res)
+            }
+        }
+    }
+
+    private fun appendBackupActivity(entry: String) {
+        val stamp = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
+            .format(java.util.Date())
+        _backupActivityLog.update { prev ->
+            (listOf("$stamp · $entry") + prev).take(12)
+        }
     }
 
     fun downloadCloudItem(item: VaultMediaEntity, onProgress: (Float) -> Unit, onDone: (Boolean) -> Unit) {
@@ -1589,4 +1868,6 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
             return VaultViewModel(container) as T
         }
     }
+
+    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 }

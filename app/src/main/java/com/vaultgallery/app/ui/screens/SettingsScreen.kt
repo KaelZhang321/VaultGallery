@@ -20,10 +20,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.BrightnessAuto
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Cookie
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -153,6 +157,9 @@ fun SettingsScreen(
     onConfigureDecoyPassword: (String, (Boolean, String) -> Unit) -> Unit,
     onDisableDecoyVault: () -> Unit,
     onChangePassword: (currentPwd: String, newPwd: String, onResult: (Boolean, String) -> Unit) -> Unit,
+    onOpenPrivacyStorage: () -> Unit = {},
+    onOpenBackupRecovery: () -> Unit = {},
+    onOpenTaskCenter: () -> Unit = {},
     onBack: (() -> Unit)? = null,
     onLockClick: () -> Unit,
 ) {
@@ -202,7 +209,51 @@ fun SettingsScreen(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                // 0. Theme Mode Switcher (Follow System / Light / Dark)
+                // 0. v2.1 Global Control Centers (Security & Storage / Backup & Recovery / Task Center)
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "核心管理中心",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textPrimary,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "集中体检隐私风险、核验云端备份完整性、导出离线恢复包与管理后台队列",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    SettingsCenterRow(
+                        icon = Icons.Default.Shield,
+                        title = "安全与存储中心",
+                        subtitle = "本地密文构成、待加密明文风险提示与安全缓存清理",
+                        accent = colors.synced,
+                        onClick = onOpenPrivacyStorage,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SettingsCenterRow(
+                        icon = Icons.Default.CloudDone,
+                        title = "备份与恢复中心",
+                        subtitle = if (settings.driveConnected) {
+                            "完整性校验、已验证空间释放与离线加密恢复包"
+                        } else {
+                            "连接 Google Drive、执行完整性检查与导出恢复包"
+                        },
+                        accent = colors.accent,
+                        onClick = onOpenBackupRecovery,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SettingsCenterRow(
+                        icon = Icons.AutoMirrored.Filled.PlaylistPlay,
+                        title = "任务中心",
+                        subtitle = "统一查看下载、加密入库、云同步与目录扫描任务",
+                        accent = colors.info,
+                        onClick = onOpenTaskCenter,
+                    )
+                }
+
+                // 1. Theme Mode Switcher (Follow System / Light / Dark)
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = "外观与深浅模式",
@@ -1056,4 +1107,58 @@ private fun ChangePasswordDialog(
             TextButton(enabled = !busy, onClick = onDismiss) { Text("取消") }
         },
     )
+}
+
+@Composable
+private fun SettingsCenterRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    val colors = VaultTheme.colors
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.22f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = accent.copy(alpha = 0.14f),
+                modifier = Modifier.size(38.dp),
+            ) {
+                androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                    Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = null,
+                tint = colors.textSecondary,
+            )
+        }
+    }
 }

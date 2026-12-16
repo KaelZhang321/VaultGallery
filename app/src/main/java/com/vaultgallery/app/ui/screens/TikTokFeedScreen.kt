@@ -47,6 +47,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.EnhancedEncryption
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -1219,9 +1220,16 @@ private fun TikTokVideoPage(
                 if (item.sealFile != null && !item.sealFile.alreadyInVault) {
                     TikTokActionButton(
                         icon = Icons.Default.EnhancedEncryption,
-                        label = "入库",
+                        label = "加密入库",
                         tint = SkyAccent,
                         onClick = onImportSeal,
+                    )
+                } else if (item.isEncryptedVault) {
+                    TikTokActionButton(
+                        icon = Icons.Default.CheckCircle,
+                        label = "已在影库",
+                        tint = Color(0xFF55C99A),
+                        onClick = {},
                     )
                 }
 

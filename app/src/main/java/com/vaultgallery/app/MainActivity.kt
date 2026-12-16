@@ -24,8 +24,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.core.view.WindowCompat
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
@@ -72,16 +74,21 @@ import com.vaultgallery.app.ui.FeedSourceFilter
 import com.vaultgallery.app.ui.VaultGateState
 import com.vaultgallery.app.ui.VaultUiEvent
 import com.vaultgallery.app.ui.VaultViewModel
+import com.vaultgallery.app.ui.screens.BackupRecoveryScreen
 import com.vaultgallery.app.ui.screens.CookieWebViewScreen
 import com.vaultgallery.app.ui.screens.DownloadScreen
 import com.vaultgallery.app.ui.screens.FavoritesScreen
+import com.vaultgallery.app.ui.screens.GlobalSearchScreen
 import com.vaultgallery.app.ui.screens.LockScreen
 import com.vaultgallery.app.ui.screens.MediaViewerScreen
+import com.vaultgallery.app.ui.screens.PrivacyStorageScreen
 import com.vaultgallery.app.ui.screens.SealMediaViewerScreen
 import com.vaultgallery.app.ui.screens.SettingsScreen
 import com.vaultgallery.app.ui.screens.SetupRestoreScreen
+import com.vaultgallery.app.ui.screens.TaskCenterScreen
 import com.vaultgallery.app.ui.screens.TikTokFeedScreen
 import com.vaultgallery.app.ui.screens.VaultGridScreen
+import com.vaultgallery.app.ui.theme.AdaptiveNavRail
 import com.vaultgallery.app.ui.theme.DockDestination
 import com.vaultgallery.app.ui.theme.FloatingGlassDock
 import com.vaultgallery.app.ui.theme.VaultGalleryTheme
@@ -177,6 +184,9 @@ class MainActivity : FragmentActivity() {
                 val selectedFolderId by viewModel.selectedFolderId.collectAsStateWithLifecycle()
                 val filter by viewModel.filter.collectAsStateWithLifecycle()
                 val sortOrder by viewModel.sortOrder.collectAsStateWithLifecycle()
+                val durationFilter by viewModel.durationFilter.collectAsStateWithLifecycle()
+                val taskCenterSummary by viewModel.taskCenterSummary.collectAsStateWithLifecycle()
+                val libraryInitialized by viewModel.libraryInitialized.collectAsStateWithLifecycle()
                 val reclaimableLocalBytes by viewModel.reclaimableLocalBytes.collectAsStateWithLifecycle()
                 val remoteCacheBytes by viewModel.remoteCacheBytes.collectAsStateWithLifecycle()
                 val importProgress by viewModel.importProgress.collectAsStateWithLifecycle()
@@ -399,6 +409,33 @@ class MainActivity : FragmentActivity() {
                             }
                         }
 
+                        fun openTaskCenterPage() {
+                            navController.navigate("tasks") {
+                                launchSingleTop = true
+                            }
+                        }
+
+                        fun openSearchPage() {
+                            navController.navigate("search") {
+                                launchSingleTop = true
+                            }
+                        }
+
+                        fun openPrivacyStoragePage() {
+                            navController.navigate("privacy_storage") {
+                                launchSingleTop = true
+                            }
+                        }
+
+                        fun openBackupRecoveryPage() {
+                            navController.navigate("backup_recovery") {
+                                launchSingleTop = true
+                            }
+                        }
+
+                        val screenWidthDp = LocalConfiguration.current.screenWidthDp
+                        val useNavRail = screenWidthDp >= 600
+
                         fun openVaultOrSealInProPlayer(
                             vault: com.vaultgallery.app.data.VaultMediaEntity?,
                             seal: com.vaultgallery.app.data.SealMediaFile?,
@@ -414,52 +451,67 @@ class MainActivity : FragmentActivity() {
                             }
                         }
 
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            Scaffold(
-                                containerColor = Color.Transparent,
-                                contentColor = VaultTheme.colors.textPrimary,
-                                snackbarHost = {
-                                    SnackbarHost(
-                                        hostState = snackbarHostState,
-                                        modifier = Modifier.padding(bottom = if (isTopLevelTab) 76.dp else 0.dp),
-                                    )
-                                },
-                            ) { _ ->
-                                NavHost(navController = navController, startDestination = "grid") {
-                                    composable("grid") {
-                                        VaultGridScreen(
-                                            items = filteredLibraryItems,
-                                            allUnifiedItems = allUnifiedLibraryItems,
-                                            continueWatchingItems = unifiedContinueWatching,
-                                            searchQuery = searchQuery,
-                                            folders = folders,
-                                            selectedFolderId = selectedFolderId,
-                                            filter = filter,
-                                            sortOrder = sortOrder,
-                                            layoutMode = settings.layoutMode,
-                                            reclaimableLocalBytes = reclaimableLocalBytes,
-                                            importProgress = importProgress,
-                                            syncState = syncState,
-                                            activeDownloadCount = activeDownloadCount,
-                                            driveConnected = settings.driveConnected,
-                                            isDecoyMode = isDecoyMode,
-                                            sealScanResult = sealScanResult,
-                                            isScanningSeal = isScanningSeal,
-                                            sealDirectoryPath = settings.sealDirectoryPath,
-                                            sealBannerDismissedCount = settings.sealBannerDismissedCount,
-                                            defaultDeleteSealAfterImport = settings.deleteSealOriginalAfterImport,
-                                            imageLoader = vaultApp.container.imageLoader,
-                                            thumbFileFor = { id ->
-                                                vaultApp.container.repository.getEncryptedThumbFile(id)
-                                            },
-                                            onOpenSettings = { openSettingsPage() },
-                                            onOpenDownloads = { navigateToTopTab("download") },
-                                            onSearchQueryChange = { viewModel.setSearchQuery(it) },
-                                            onSelectFolder = { viewModel.selectFolder(it) },
-                                            onCreateFolder = { viewModel.createFolder(it) },
-                                            onDeleteFolder = { viewModel.deleteFolder(it) },
-                                            onFilterChange = { viewModel.setFilter(it) },
-                                            onSortChange = { viewModel.setSortOrder(it) },
+                        val showNavChrome = isTopLevelTab && !(currentRoute == "feed" && feedImmersiveHidden)
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            if (useNavRail && showNavChrome) {
+                                AdaptiveNavRail(
+                                    destinations = dockDestinations,
+                                    currentRoute = currentRoute,
+                                    onNavigate = { route -> navigateToTopTab(route) },
+                                )
+                            }
+                            Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                                Scaffold(
+                                    containerColor = Color.Transparent,
+                                    contentColor = VaultTheme.colors.textPrimary,
+                                    snackbarHost = {
+                                        SnackbarHost(
+                                            hostState = snackbarHostState,
+                                            modifier = Modifier.padding(bottom = if (isTopLevelTab && !useNavRail) 76.dp else 0.dp),
+                                        )
+                                    },
+                                ) { _ ->
+                                    NavHost(navController = navController, startDestination = "grid") {
+                                        composable("grid") {
+                                            VaultGridScreen(
+                                                items = filteredLibraryItems,
+                                                allUnifiedItems = allUnifiedLibraryItems,
+                                                continueWatchingItems = unifiedContinueWatching,
+                                                searchQuery = searchQuery,
+                                                folders = folders,
+                                                selectedFolderId = selectedFolderId,
+                                                filter = filter,
+                                                sortOrder = sortOrder,
+                                                durationFilter = durationFilter,
+                                                layoutMode = settings.layoutMode,
+                                                reclaimableLocalBytes = reclaimableLocalBytes,
+                                                importProgress = importProgress,
+                                                syncState = syncState,
+                                                activeDownloadCount = activeDownloadCount,
+                                                taskSummary = taskCenterSummary,
+                                                driveConnected = settings.driveConnected,
+                                                isDecoyMode = isDecoyMode,
+                                                sealScanResult = sealScanResult,
+                                                isScanningSeal = isScanningSeal,
+                                                sealDirectoryPath = settings.sealDirectoryPath,
+                                                sealBannerDismissedCount = settings.sealBannerDismissedCount,
+                                                defaultDeleteSealAfterImport = settings.deleteSealOriginalAfterImport,
+                                                imageLoader = vaultApp.container.imageLoader,
+                                                thumbFileFor = { id ->
+                                                    vaultApp.container.repository.getEncryptedThumbFile(id)
+                                                },
+                                                onOpenSettings = { openSettingsPage() },
+                                                onOpenDownloads = { navigateToTopTab("download") },
+                                                onOpenSearch = { openSearchPage() },
+                                                onOpenTaskCenter = { openTaskCenterPage() },
+                                                onOpenBackupCenter = { openBackupRecoveryPage() },
+                                                onSearchQueryChange = { viewModel.setSearchQuery(it) },
+                                                onSelectFolder = { viewModel.selectFolder(it) },
+                                                onCreateFolder = { viewModel.createFolder(it) },
+                                                onDeleteFolder = { viewModel.deleteFolder(it) },
+                                                onFilterChange = { viewModel.setFilter(it) },
+                                                onSortChange = { viewModel.setSortOrder(it) },
+                                                onDurationFilterChange = { viewModel.setDurationFilter(it) },
                                             onCycleLayoutMode = { viewModel.cycleLayoutMode() },
                                             onImportClick = { launchPhotoPicker() },
                                             onRefreshSeal = { viewModel.refreshSealFolder() },
@@ -534,6 +586,7 @@ class MainActivity : FragmentActivity() {
                                     composable("favorites") {
                                         FavoritesScreen(
                                             favorites = favoriteVideos,
+                                            isLoaded = libraryInitialized,
                                             imageLoader = vaultApp.container.imageLoader,
                                             thumbFileFor = { id ->
                                                 vaultApp.container.repository.getEncryptedThumbFile(id)
@@ -551,6 +604,7 @@ class MainActivity : FragmentActivity() {
                                                 openVaultOrSealInProPlayer(video.vaultEntity, video.sealFile)
                                             },
                                             onToggleFavorite = { viewModel.toggleUnifiedFavorite(it) },
+                                            onSetFavorite = { item, fav -> viewModel.setUnifiedFavorite(item, fav) },
                                             onPlayAllInFeed = { shuffle ->
                                                 viewModel.openFavoritesInFeed(shuffle = shuffle)
                                                 navigateToTopTab("feed")
@@ -573,6 +627,7 @@ class MainActivity : FragmentActivity() {
                                             imageLoader = vaultApp.container.imageLoader,
                                             onOpenSettings = { openSettingsPage() },
                                             onOpenCookieLogin = { openCookieLoginPage() },
+                                            onOpenTaskCenter = { openTaskCenterPage() },
                                             onRefreshVersion = { viewModel.refreshYtDlpVersion() },
                                             onUpdateYtDlp = { viewModel.updateYtDlpKernel() },
                                             onRestoreBundledYtDlp = { viewModel.restoreBundledYtDlpKernel() },
@@ -806,16 +861,65 @@ class MainActivity : FragmentActivity() {
                                                     }
                                                 }
                                             },
+                                            onOpenPrivacyStorage = { openPrivacyStoragePage() },
+                                            onOpenBackupRecovery = { openBackupRecoveryPage() },
+                                            onOpenTaskCenter = { openTaskCenterPage() },
                                             onBack = { navController.popBackStack() },
                                             onLockClick = { viewModel.lockVault() },
+                                        )
+                                    }
+
+                                    composable("tasks") {
+                                        TaskCenterScreen(
+                                            viewModel = viewModel,
+                                            onBack = { navController.popBackStack() },
+                                            onOpenBackupCenter = { openBackupRecoveryPage() },
+                                            onOpenDownloadTab = {
+                                                navController.popBackStack()
+                                                navigateToTopTab("download")
+                                            },
+                                        )
+                                    }
+
+                                    composable("search") {
+                                        GlobalSearchScreen(
+                                            viewModel = viewModel,
+                                            onBack = { navController.popBackStack() },
+                                            onOpenVaultMedia = { mediaId ->
+                                                navController.navigate("viewer/$mediaId")
+                                            },
+                                            onOpenSealMedia = { path ->
+                                                val idx = sealScanResult?.items?.indexOfFirst { it.path == path } ?: -1
+                                                if (idx >= 0) {
+                                                    navController.navigate("seal_viewer/$idx")
+                                                }
+                                            },
+                                            onSelectFolderAndReturn = { folderId ->
+                                                viewModel.selectFolder(folderId)
+                                                navController.popBackStack()
+                                            },
+                                        )
+                                    }
+
+                                    composable("privacy_storage") {
+                                        PrivacyStorageScreen(
+                                            viewModel = viewModel,
+                                            onBack = { navController.popBackStack() },
+                                            onOpenBackupCenter = { openBackupRecoveryPage() },
+                                        )
+                                    }
+
+                                    composable("backup_recovery") {
+                                        BackupRecoveryScreen(
+                                            viewModel = viewModel,
+                                            onBack = { navController.popBackStack() },
                                         )
                                     }
                                 }
                             }
 
-                            val showBottomDock = isTopLevelTab && !(currentRoute == "feed" && feedImmersiveHidden)
-                            AnimatedVisibility(
-                                visible = showBottomDock,
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = !useNavRail && showNavChrome,
                                 enter = fadeIn(tween(150)),
                                 exit = fadeOut(tween(150)),
                                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -826,6 +930,7 @@ class MainActivity : FragmentActivity() {
                                     forceDarkSurface = currentRoute == "feed",
                                     onNavigate = { route -> navigateToTopTab(route) },
                                 )
+                            }
                             }
                         }
                     }

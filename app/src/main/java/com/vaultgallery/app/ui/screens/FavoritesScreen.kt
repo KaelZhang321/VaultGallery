@@ -43,6 +43,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,7 +56,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -83,12 +89,14 @@ import java.io.File
 @Composable
 fun FavoritesScreen(
     favorites: List<UnifiedVideoItem>,
+    isLoaded: Boolean = true,
     imageLoader: ImageLoader,
     thumbFileFor: (String) -> File,
     onOpenSettings: () -> Unit,
     onPosterClickOpenInFeed: (UnifiedVideoItem) -> Unit,
     onOpenInCinemaPlayer: (UnifiedVideoItem) -> Unit,
     onToggleFavorite: (UnifiedVideoItem) -> Unit,
+    onSetFavorite: (UnifiedVideoItem, Boolean) -> Unit = { item, _ -> onToggleFavorite(item) },
     onPlayAllInFeed: (shuffle: Boolean) -> Unit,
     onGoToFeed: () -> Unit,
     onLockClick: () -> Unit,
@@ -96,11 +104,19 @@ fun FavoritesScreen(
     val colors = VaultTheme.colors
     var actionTarget by remember { mutableStateOf<UnifiedVideoItem?>(null) }
     val totalBytes = remember(favorites) { favorites.sumOf { it.sizeBytes } }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
     ObsidianBackdrop {
         Scaffold(
             containerColor = Color.Transparent,
             contentColor = colors.textPrimary,
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.padding(bottom = 84.dp),
+                )
+            },
             topBar = {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -128,7 +144,11 @@ fun FavoritesScreen(
                                     )
                                 }
                                 Text(
-                                    text = "${favorites.size} 个心动收藏 · 点击封面即刻沉浸连播",
+                                    text = if (!isLoaded) {
+                                        "正在加载收藏..."
+                                    } else {
+                                        "${favorites.size} 个心动收藏 · 点击封面即刻沉浸连播"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = colors.textSecondary,
                                 )
@@ -257,8 +277,19 @@ fun FavoritesScreen(
                     }
                     OutlinedButton(
                         onClick = {
+                            val removed = target
                             actionTarget = null
-                            onToggleFavorite(target)
+                            onSetFavorite(removed, false)
+                            scope.launch {
+                                val res = snackbarHostState.showSnackbar(
+                                    message = "已取消喜欢「${removed.title.take(18)}」",
+                                    actionLabel = "撤销",
+                                    duration = SnackbarDuration.Short,
+                                )
+                                if (res == SnackbarResult.ActionPerformed) {
+                                    onSetFavorite(removed, true)
+                                }
+                            }
                         },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth(),
@@ -308,7 +339,7 @@ private fun FavoritesHeroBanner(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 6.dp, vertical = 6.dp)
-            .height(152.dp),
+            .height(140.dp),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             if (coverModel != null) {

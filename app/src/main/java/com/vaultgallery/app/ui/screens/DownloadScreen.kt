@@ -87,8 +87,16 @@ import com.vaultgallery.app.download.DownloadTaskState
 import com.vaultgallery.app.download.DownloadTaskStatus
 import com.vaultgallery.app.download.VideoPreviewInfo
 import com.vaultgallery.app.download.WebViewCookieExtractor
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import com.vaultgallery.app.ui.theme.DestructiveConfirmDialog
 import com.vaultgallery.app.ui.theme.GlassCard
 import com.vaultgallery.app.ui.theme.ObsidianBackdrop
+import com.vaultgallery.app.ui.theme.SecurityNoticeBanner
 import com.vaultgallery.app.ui.theme.VaultTheme
 
 /**
@@ -110,6 +118,7 @@ fun DownloadScreen(
     imageLoader: ImageLoader,
     onOpenSettings: () -> Unit,
     onOpenCookieLogin: () -> Unit,
+    onOpenTaskCenter: () -> Unit = {},
     onRefreshVersion: () -> Unit,
     onUpdateYtDlp: () -> Unit,
     onRestoreBundledYtDlp: () -> Unit,
@@ -146,6 +155,7 @@ fun DownloadScreen(
         mutableStateOf(settings.downloadAutoEncrypt)
     }
     var showAdvancedDialog by remember { mutableStateOf(false) }
+    var showClearCookiesConfirm by remember { mutableStateOf(false) }
 
     val importCookiesLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -433,7 +443,11 @@ fun DownloadScreen(
                             ) {
                                 Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(17.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("开始下载", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = if (autoEncrypt) "下载并加密" else "开始下载",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
                             }
                         }
 
@@ -511,7 +525,7 @@ fun DownloadScreen(
                                             .horizontalScroll(rememberScrollState()),
                                     ) {
                                         videoPreview.formats.forEach { fmt ->
-                                            val sizeSuffix = if (fmt.sizeBytes > 0L) " · ${formatFileSize(fmt.sizeBytes)}" else ""
+                                            val sizeSuffix = if (fmt.sizeBytes > 0L) " · ${formatFileSize(fmt.sizeBytes)}" else " · 大小未知"
                                             FilterChip(
                                                 selected = selectedFormatId == fmt.formatId,
                                                 onClick = {
@@ -543,11 +557,14 @@ fun DownloadScreen(
                                 color = colors.textPrimary,
                                 modifier = Modifier.weight(1f),
                             )
+                            TextButton(onClick = onOpenTaskCenter) {
+                                Text("任务中心", fontSize = 12.sp)
+                            }
                             if (finishedCount > 0) {
                                 TextButton(onClick = onClearFinished) {
                                     Icon(Icons.Default.ClearAll, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("清空已完成", fontSize = 12.sp)
+                                    Text("清空", fontSize = 12.sp)
                                 }
                             }
                         }
@@ -570,7 +587,6 @@ fun DownloadScreen(
     }
 
     if (showAdvancedDialog) {
-        var cookiesDraft by remember(settings.downloadCookiesText) { mutableStateOf(settings.downloadCookiesText) }
         var proxyDraft by remember(settings.downloadProxyUrl) { mutableStateOf(settings.downloadProxyUrl) }
         var uaDraft by remember(settings.downloadUserAgent) { mutableStateOf(settings.downloadUserAgent) }
         var customArgsDraft by remember(settings.downloadCustomArgs) { mutableStateOf(settings.downloadCustomArgs) }
@@ -659,20 +675,17 @@ fun DownloadScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedTextField(
-                        value = cookiesDraft,
-                        onValueChange = { cookiesDraft = it },
-                        label = { Text("Netscape Cookies（也可通过浏览器一键提取）") },
-                        minLines = 2,
-                        maxLines = 4,
-                        modifier = Modifier.fillMaxWidth(),
+                    SecurityNoticeBanner(
+                        text = if (cookieCount > 0) {
+                            "已安全托管 $cookieCount 条登录凭证（${cookieDomains.take(3).joinToString(", ")}）。出于隐私安全，页面绝不明文回显原始 Cookie 内容。"
+                        } else {
+                            "尚未导入登录 Cookie，可通过上方「导入 cookies.txt」或顶部浏览器按钮安全提取。"
+                        },
+                        isWarning = false,
                     )
                     if (cookieCount > 0) {
                         TextButton(
-                            onClick = {
-                                onClearCookies()
-                                cookiesDraft = ""
-                            }
+                            onClick = { showClearCookiesConfirm = true }
                         ) {
                             Text("清空全部 Cookie 与登录缓存", color = colors.danger, fontSize = 12.sp)
                         }
@@ -682,7 +695,7 @@ fun DownloadScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        onSaveAdvancedConfig(cookiesDraft, proxyDraft, uaDraft, customArgsDraft)
+                        onSaveAdvancedConfig(settings.downloadCookiesText, proxyDraft, uaDraft, customArgsDraft)
                         showAdvancedDialog = false
                     }
                 ) {
@@ -692,6 +705,19 @@ fun DownloadScreen(
             dismissButton = {
                 TextButton(onClick = { showAdvancedDialog = false }) { Text("取消") }
             },
+        )
+    }
+
+    if (showClearCookiesConfirm) {
+        DestructiveConfirmDialog(
+            title = "清空全部 Cookie 与登录缓存？",
+            message = "将清除内置浏览器会话与已提取的 $cookieCount 条登录 Cookie。之后下载 X / 抖音等需登录站点时需重新提取。",
+            confirmLabel = "确认清空",
+            onConfirm = {
+                showClearCookiesConfirm = false
+                onClearCookies()
+            },
+            onDismiss = { showClearCookiesConfirm = false },
         )
     }
 }
@@ -809,28 +835,76 @@ private fun DownloadTaskCard(
                 }
             }
 
-            val detailText = task.errorMessage?.takeIf { it.isNotBlank() } ?: task.statusLine
-            if (detailText.isNotBlank()) {
+            val clipboard = LocalClipboardManager.current
+            var showTechDetail by remember(task.id) { mutableStateOf(false) }
+            if (task.status == DownloadTaskStatus.FAILED && !task.errorMessage.isNullOrBlank()) {
                 Row(verticalAlignment = Alignment.Top) {
-                    if (task.status == DownloadTaskStatus.FAILED) {
-                        Icon(
-                            Icons.Default.ErrorOutline,
-                            contentDescription = null,
-                            tint = colors.danger,
-                            modifier = Modifier
-                                .padding(top = 2.dp)
-                                .size(14.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                    }
+                    Icon(
+                        Icons.Default.ErrorOutline,
+                        contentDescription = null,
+                        tint = colors.danger,
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .size(14.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = detailText,
-                        color = if (task.status == DownloadTaskStatus.FAILED) colors.danger else colors.textSecondary,
+                        text = humanizeError(task.errorMessage),
+                        color = colors.danger,
                         fontSize = 11.sp,
-                        maxLines = 4,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { showTechDetail = !showTechDetail }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (showTechDetail) "收起技术详情" else "查看技术详情",
+                        fontSize = 11.sp,
+                        color = colors.textSecondary,
+                    )
+                    Icon(
+                        imageVector = if (showTechDetail) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+                AnimatedVisibility(visible = showTechDetail) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp)) {
+                            Text(
+                                text = task.errorMessage,
+                                fontSize = 10.sp,
+                                color = colors.textSecondary,
+                            )
+                            TextButton(
+                                onClick = { clipboard.setText(AnnotatedString(task.errorMessage)) },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                            ) {
+                                Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(13.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("复制日志", fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            } else if (task.statusLine.isNotBlank()) {
+                Text(
+                    text = task.statusLine,
+                    color = colors.textSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
 
             if (task.status == DownloadTaskStatus.FAILED) {

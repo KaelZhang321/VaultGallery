@@ -83,6 +83,9 @@ data class VaultSettingsState(
     val wifiOnlyBackup: Boolean = true,
     val driveConnected: Boolean = false,
     val lastSyncTimestamp: Long = 0L,
+    val lastBackupVerifiedAt: Long = 0L,
+    val verifiedDriveFileIds: Set<String> = emptySet(),
+    val recentSearchQueries: List<String> = emptyList(),
     // Player gesture preferences (Section 6 & 10.3)
     val doubleTapSeekSeconds: Int = 10,
     val longPressSpeed: Float = 2.0f,
@@ -114,6 +117,7 @@ data class VaultSettingsState(
     val downloadAutoEncrypt: Boolean = true,
     val downloadUseAria2c: Boolean = true,
     val quickDownloadAutoStart: Boolean = true,
+    val pendingAutoEncryptPaths: Set<String> = emptySet(),
     val downloadCookiesEnabled: Boolean = true,
     val downloadCookiesText: String = "",
     val downloadUserAgent: String = "",
@@ -148,6 +152,9 @@ class VaultPreferences(private val context: Context) {
         val WIFI_ONLY = booleanPreferencesKey("wifi_only_backup")
         val DRIVE_CONNECTED = booleanPreferencesKey("drive_connected")
         val LAST_SYNC = longPreferencesKey("last_sync_timestamp")
+        val LAST_BACKUP_VERIFIED_AT = longPreferencesKey("last_backup_verified_at")
+        val VERIFIED_DRIVE_FILE_IDS = stringSetPreferencesKey("verified_drive_file_ids")
+        val RECENT_SEARCH_QUERIES = stringPreferencesKey("recent_search_queries_json")
         val DOUBLE_TAP_SEEK_SEC = intPreferencesKey("double_tap_seek_seconds")
         val LONG_PRESS_SPEED = floatPreferencesKey("long_press_speed")
         val AUTO_ROTATE_VIDEO = booleanPreferencesKey("auto_rotate_video")
@@ -221,6 +228,11 @@ class VaultPreferences(private val context: Context) {
             wifiOnlyBackup = prefs[Keys.WIFI_ONLY] ?: true,
             driveConnected = prefs[Keys.DRIVE_CONNECTED] ?: false,
             lastSyncTimestamp = prefs[Keys.LAST_SYNC] ?: 0L,
+            lastBackupVerifiedAt = prefs[Keys.LAST_BACKUP_VERIFIED_AT] ?: 0L,
+            verifiedDriveFileIds = prefs[Keys.VERIFIED_DRIVE_FILE_IDS] ?: emptySet(),
+            recentSearchQueries = prefs[Keys.RECENT_SEARCH_QUERIES]?.let { raw ->
+                runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
+            } ?: emptyList(),
             doubleTapSeekSeconds = prefs[Keys.DOUBLE_TAP_SEEK_SEC] ?: 10,
             longPressSpeed = prefs[Keys.LONG_PRESS_SPEED] ?: 2.0f,
             autoRotateVideo = prefs[Keys.AUTO_ROTATE_VIDEO] ?: false,
@@ -246,6 +258,7 @@ class VaultPreferences(private val context: Context) {
             downloadAutoEncrypt = prefs[Keys.DOWNLOAD_AUTO_ENCRYPT] ?: true,
             downloadUseAria2c = prefs[Keys.DOWNLOAD_USE_ARIA2C] ?: true,
             quickDownloadAutoStart = prefs[Keys.QUICK_DOWNLOAD_AUTO_START] ?: true,
+            pendingAutoEncryptPaths = prefs[Keys.PENDING_AUTO_ENCRYPT_PATHS] ?: emptySet(),
             downloadCookiesEnabled = prefs[Keys.DOWNLOAD_COOKIES_ENABLED] ?: true,
             downloadCookiesText = prefs[Keys.DOWNLOAD_COOKIES_TEXT] ?: "",
             downloadUserAgent = prefs[Keys.DOWNLOAD_USER_AGENT] ?: "",
@@ -300,6 +313,39 @@ class VaultPreferences(private val context: Context) {
 
     suspend fun setLastSyncTimestamp(timestamp: Long) {
         context.vaultDataStore.edit { it[Keys.LAST_SYNC] = timestamp }
+    }
+
+    suspend fun saveBackupVerificationSnapshot(verifiedAt: Long, verifiedIds: Set<String>) {
+        context.vaultDataStore.edit {
+            it[Keys.LAST_BACKUP_VERIFIED_AT] = verifiedAt
+            it[Keys.VERIFIED_DRIVE_FILE_IDS] = verifiedIds
+        }
+    }
+
+    suspend fun addRecentSearchQuery(query: String) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return
+        context.vaultDataStore.edit { prefs ->
+            val current = prefs[Keys.RECENT_SEARCH_QUERIES]?.let { raw ->
+                runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
+            } ?: emptyList()
+            val updated = (listOf(clean) + current.filterNot { it.equals(clean, ignoreCase = true) }).take(12)
+            prefs[Keys.RECENT_SEARCH_QUERIES] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun removeRecentSearchQuery(query: String) {
+        context.vaultDataStore.edit { prefs ->
+            val current = prefs[Keys.RECENT_SEARCH_QUERIES]?.let { raw ->
+                runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
+            } ?: return@edit
+            val updated = current.filterNot { it.equals(query, ignoreCase = true) }
+            prefs[Keys.RECENT_SEARCH_QUERIES] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun clearRecentSearchQueries() {
+        context.vaultDataStore.edit { it.remove(Keys.RECENT_SEARCH_QUERIES) }
     }
 
     suspend fun setDoubleTapSeekSeconds(seconds: Int) {
