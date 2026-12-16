@@ -6,8 +6,8 @@
 
 *A privacy-first, zero-plaintext encrypted Android video gallery, gesture cinema player, TikTok-style vertical feed, offline SigLIP 2 semantic AI search, built-in `yt-dlp` / `aria2c` / `FFmpeg` media workbench, and multi-cloud / LAN transfer suite.*
 
+[![Release](https://img.shields.io/github/v/release/KaelZhang321/VaultGallery?label=Download%20APK&color=55C99A&style=flat-square)](https://github.com/KaelZhang321/VaultGallery/releases/latest)
 [![Website](https://img.shields.io/badge/Website-GitHub%20Pages-8B7CFF.svg?style=flat-square)](https://kaelzhang321.github.io/VaultGallery/)
-[![Version](https://img.shields.io/badge/Version-v3.1-7565E8.svg?style=flat-square)](https://github.com/KaelZhang321/VaultGallery)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-55C99A.svg?style=flat-square)](./LICENSE)
 [![Platform](https://img.shields.io/badge/Android-8.0%2B%20(API%2026--35)-5AC8FA.svg?style=flat-square)](https://developer.android.com/)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0%20%7C%20Compose%20%7C%20Media3-7565E8.svg?style=flat-square)](https://kotlinlang.org/)
@@ -17,7 +17,21 @@
 
 <img src="docs/screenshots/hero-banner.png" alt="VaultGallery v3.1 Overview" width="100%" />
 
+<br/>
+
+**[⬇️ 直接下载最新 APK（v3.1.0 · arm64-v8a）](https://github.com/KaelZhang321/VaultGallery/releases/latest/download/VaultGallery-v3.1.0-arm64-v8a.apk)** &nbsp;·&nbsp; **[📦 前往 Releases 页面](https://github.com/KaelZhang321/VaultGallery/releases/latest)** &nbsp;·&nbsp; **[🌐 访问项目官网](https://kaelzhang321.github.io/VaultGallery/)**
+
 </div>
+
+---
+
+## 下载安装 / Download APK
+
+| 版本 | 架构 | 最低系统 | 下载链接 |
+| :--- | :--- | :--- | :--- |
+| **v3.1.0 (Latest)** | `arm64-v8a` | Android 8.0+ (API 26+) | **[⬇️ VaultGallery-v3.1.0-arm64-v8a.apk](https://github.com/KaelZhang321/VaultGallery/releases/latest/download/VaultGallery-v3.1.0-arm64-v8a.apk)** · [全部历史版本 & SHA-256 校验](https://github.com/KaelZhang321/VaultGallery/releases/latest) |
+
+> **安装提示**：首次侧载安装需在系统设置中允许浏览器/文件管理器「安装未知应用」；升级安装请直接覆盖安装，**切勿先卸载**，以免清除本地加密私密库数据。
 
 ---
 
