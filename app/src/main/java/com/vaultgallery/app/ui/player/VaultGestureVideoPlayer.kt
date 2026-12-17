@@ -14,6 +14,7 @@ import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Build
 import android.util.Rational
+import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -22,6 +23,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -70,6 +74,8 @@ import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
@@ -125,6 +131,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -170,6 +177,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.vaultgallery.app.AppContainer
+import com.vaultgallery.app.R
 import com.vaultgallery.app.VaultGalleryApp
 import com.vaultgallery.app.data.MediaBookmarkEntity
 import com.vaultgallery.app.data.SubtitleBgPreset
@@ -185,6 +193,7 @@ import com.vaultgallery.app.ui.screens.formatDuration
 import com.vaultgallery.app.ui.theme.GlassBorder
 import com.vaultgallery.app.ui.theme.IndigoGlow
 import com.vaultgallery.app.ui.theme.InfoCyan
+import com.vaultgallery.app.ui.theme.RoseDanger
 import com.vaultgallery.app.ui.theme.SkyAccent
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -278,6 +287,8 @@ fun VaultGestureVideoPlayer(
     onUpdateSubtitleBg: (SubtitleBgPreset) -> Unit = {},
     onUpdateSubtitleOutline: (Boolean) -> Unit = {},
     onDismissGestureHint: () -> Unit = {},
+    isFavorite: Boolean = false,
+    onToggleFavorite: (() -> Unit)? = null,
     extraTopActions: @Composable RowScope.() -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -388,25 +399,8 @@ fun VaultGestureVideoPlayer(
         }
     }
 
-    // Encrypted RAM-only sprite preview frames for timeline scrubbing
+    // Encrypted RAM-only sprite preview frames for timeline scrubbing (lazily loaded on scrub)
     var spriteFrames by remember(source) { mutableStateOf<List<Bitmap>>(emptyList()) }
-
-    LaunchedEffect(source) {
-        spriteFrames = when (source) {
-            is VideoPlaybackSource.LocalEncrypted -> {
-                val spriteFile = container.repository.getEncryptedSpriteFile(source.mediaId)
-                VideoSpritePreviewManager.loadOrGenerateForEncryptedVideo(
-                    encryptedVideoFile = source.file,
-                    spriteFile = spriteFile,
-                    session = container.session,
-                )
-            }
-            is VideoPlaybackSource.LocalPlainFile -> {
-                VideoSpritePreviewManager.generateForPlainVideo(source.file)
-            }
-            is VideoPlaybackSource.CloudEncryptedStream -> emptyList()
-        }
-    }
 
     DisposableEffect(source) {
         onDispose {
@@ -484,12 +478,68 @@ fun VaultGestureVideoPlayer(
     var doubleTapSide by remember { mutableStateOf<TapZone?>(null) }
     var isScrubbingSlider by remember { mutableStateOf(false) }
     var sliderPositionMs by remember { mutableLongStateOf(0L) }
+    var boundPlayerView by remember { mutableStateOf<PlayerView?>(null) }
+    var isExiting by remember { mutableStateOf(false) }
+    var positionSavedOnExit by remember(source) { mutableStateOf(false) }
+
+    // Lazily load/generate scrub preview sprite frames ONLY when user actually starts scrubbing
+    // (avoids competing with ExoPlayer hardware decode on open & prevents teardown stalls on quick exit)
+    val isScrubbingOrSeeking = isScrubbingSlider || seekHudTargetMs >= 0L
+    LaunchedEffect(source, isScrubbingOrSeeking) {
+        if (!isScrubbingOrSeeking || spriteFrames.isNotEmpty() || isExiting) return@LaunchedEffect
+        spriteFrames = when (source) {
+            is VideoPlaybackSource.LocalEncrypted -> {
+                val spriteFile = container.repository.getEncryptedSpriteFile(source.mediaId)
+                VideoSpritePreviewManager.loadOrGenerateForEncryptedVideo(
+                    encryptedVideoFile = source.file,
+                    spriteFile = spriteFile,
+                    session = container.session,
+                )
+            }
+            is VideoPlaybackSource.LocalPlainFile -> {
+                VideoSpritePreviewManager.generateForPlainVideo(source.file)
+            }
+            is VideoPlaybackSource.CloudEncryptedStream -> emptyList()
+        }
+    }
 
     val latestOnNext by rememberUpdatedState(onNext)
     val latestHasNext by rememberUpdatedState(hasNext)
     val latestRepeatPolicy by rememberUpdatedState(repeatPolicy)
     val latestOnSavePosition by rememberUpdatedState(onSavePosition)
+    val latestOnBack by rememberUpdatedState(onBack)
     val latestSettings by rememberUpdatedState(settings)
+
+    fun exitPlayer() {
+        if (isExiting) return
+        isExiting = true
+        val finalPos = player.currentPosition.coerceAtLeast(0L)
+        val finalDur = player.duration.coerceAtLeast(0L)
+        positionSavedOnExit = true
+        // Stop playback asynchronously immediately so MediaCodec & DataSource release in the background
+        // during the NavHost fade transition instead of blocking the main thread inside onDispose.
+        player.playWhenReady = false
+        player.volume = 0f
+        player.pause()
+        player.stop()
+        // Restore system bars & window state upfront so returning to the library grid doesn't stutter/jump.
+        activity?.let { act ->
+            if (brightnessLevel >= 0f) {
+                val attrs = act.window.attributes
+                if (attrs.screenBrightness != WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) {
+                    attrs.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                    act.window.attributes = attrs
+                }
+            }
+            if (act.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_PORTRAIT) {
+                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+            WindowCompat.getInsetsController(act.window, act.window.decorView)
+                .show(WindowInsetsCompat.Type.systemBars())
+        }
+        latestOnSavePosition(finalPos, finalDur)
+        latestOnBack()
+    }
 
     fun persistCurrentPlaybackPref(
         landscape: Boolean = isLandscapeForced,
@@ -509,11 +559,17 @@ fun VaultGestureVideoPlayer(
         }
     }
 
-    // Press Back in Landscape -> exit Landscape to Portrait first (Section 7 UX rule)
-    BackHandler(enabled = isLandscapeForced && !isInPipMode) {
-        isLandscapeForced = false
-        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        persistCurrentPlaybackPref(landscape = false)
+    // Press Back in Landscape -> exit Landscape to Portrait first; in Portrait -> graceful smooth exit
+    BackHandler(enabled = !isInPipMode) {
+        if (isLandscapeForced) {
+            isLandscapeForced = false
+            if (activity?.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_PORTRAIT) {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+            persistCurrentPlaybackPref(landscape = false)
+        } else {
+            exitPlayer()
+        }
     }
 
     // Restore per-video orientation/resize/speed, defaulting strictly to Portrait
@@ -525,10 +581,13 @@ fun VaultGestureVideoPlayer(
             resizeMode = saved.resizeMode
             normalSpeed = saved.speed
             player.setPlaybackSpeed(saved.speed)
-            activity?.requestedOrientation = if (saved.isLandscape) {
+            val targetOrientation = if (saved.isLandscape) {
                 ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             } else {
                 ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+            if (activity != null && activity.requestedOrientation != targetOrientation) {
+                activity.requestedOrientation = targetOrientation
             }
         } else {
             hasSavedPrefForVideo = false
@@ -536,7 +595,9 @@ fun VaultGestureVideoPlayer(
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
             normalSpeed = 1.0f
             player.setPlaybackSpeed(1.0f)
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            if (activity != null && activity.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_PORTRAIT) {
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
         }
     }
 
@@ -737,8 +798,12 @@ fun VaultGestureVideoPlayer(
         player.addListener(listener)
 
         onDispose {
-            latestOnSavePosition(player.currentPosition.coerceAtLeast(0L), player.duration.coerceAtLeast(0L))
+            if (!positionSavedOnExit) {
+                latestOnSavePosition(player.currentPosition.coerceAtLeast(0L), player.duration.coerceAtLeast(0L))
+            }
             player.removeListener(listener)
+            boundPlayerView?.player = null
+            player.clearVideoSurface()
             player.release()
         }
     }
@@ -748,18 +813,24 @@ fun VaultGestureVideoPlayer(
         onDispose {
             activity?.let { act ->
                 val attrs = act.window.attributes
-                attrs.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-                act.window.attributes = attrs
-                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                val insetsController = WindowCompat.getInsetsController(act.window, act.window.decorView)
-                insetsController.show(WindowInsetsCompat.Type.systemBars())
+                if (attrs.screenBrightness != WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) {
+                    attrs.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                    act.window.attributes = attrs
+                }
+                if (act.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_PORTRAIT) {
+                    act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                }
+                if (!isExiting) {
+                    val insetsController = WindowCompat.getInsetsController(act.window, act.window.decorView)
+                    insetsController.show(WindowInsetsCompat.Type.systemBars())
+                }
             }
         }
     }
 
     // Edge-to-edge immersive system bars
-    LaunchedEffect(controlsVisible, activity, isInPipMode) {
-        if (isInPipMode) return@LaunchedEffect
+    LaunchedEffect(controlsVisible, activity, isInPipMode, isExiting) {
+        if (isInPipMode || isExiting) return@LaunchedEffect
         activity?.let { act ->
             val controller = WindowCompat.getInsetsController(act.window, act.window.decorView)
             controller.systemBarsBehavior =
@@ -773,7 +844,8 @@ fun VaultGestureVideoPlayer(
     }
 
     // Poll playback position & periodically persist resume checkpoint
-    LaunchedEffect(player) {
+    LaunchedEffect(player, isExiting) {
+        if (isExiting) return@LaunchedEffect
         var tick = 0
         while (true) {
             if (!isScrubbingSlider) {
@@ -870,10 +942,10 @@ fun VaultGestureVideoPlayer(
             .fillMaxSize()
             .background(Color(0xFF050608))
     ) {
-        // 1. ExoPlayer Surface with live Subtitle styling applied directly to PlayerView.subtitleView
+        // 1. ExoPlayer TextureView Surface (RenderNode-composited: smooth pinch-zoom & zero SurfaceView exit jank!)
         AndroidView(
             factory = { ctx ->
-                PlayerView(ctx).apply {
+                (LayoutInflater.from(ctx).inflate(R.layout.cinema_texture_player_view, null, false) as PlayerView).apply {
                     this.player = player
                     useController = false
                     this.resizeMode = resizeMode
@@ -882,11 +954,17 @@ fun VaultGestureVideoPlayer(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     )
+                    boundPlayerView = this
                 }
             },
             update = { view ->
-                view.player = player
-                view.resizeMode = resizeMode
+                if (!isExiting && view.player !== player) {
+                    view.player = player
+                }
+                if (view.resizeMode != resizeMode) {
+                    view.resizeMode = resizeMode
+                }
+                view.keepScreenOn = !isExiting
                 view.subtitleView?.apply {
                     setApplyEmbeddedStyles(false)
                     setApplyEmbeddedFontSizes(false)
@@ -1234,7 +1312,7 @@ fun VaultGestureVideoPlayer(
                                 Text("下一集", color = Color.White)
                             }
                         }
-                        TextButton(onClick = onBack) {
+                        TextButton(onClick = { exitPlayer() }) {
                             Text("返回", color = Color(0xFFA7AFBF))
                         }
                     }
@@ -1445,7 +1523,7 @@ fun VaultGestureVideoPlayer(
                         .padding(horizontal = 8.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                    IconButton(onClick = { exitPlayer() }, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "退出播放器", tint = Color.White)
                     }
                     Column(
@@ -1739,12 +1817,38 @@ fun VaultGestureVideoPlayer(
                         )
                     }
 
-                    // 5 Primary Bottom Toolbar Entries (Section 5.5): 倍速 | 字幕 | 音轨 | 比例 | 更多
+                    // Primary Bottom Toolbar Entries: [喜欢] | 倍速 | 字幕 | 音轨 | 比例 | 更多
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (onToggleFavorite != null) {
+                            val favBounce = remember { Animatable(1f) }
+                            LaunchedEffect(isFavorite) {
+                                if (isFavorite) {
+                                    favBounce.snapTo(0.8f)
+                                    favBounce.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                                            stiffness = Spring.StiffnessMedium,
+                                        ),
+                                    )
+                                }
+                            }
+                            BottomPlayerToolButton(
+                                icon = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                label = if (isFavorite) "已喜欢" else "喜欢",
+                                highlighted = isFavorite,
+                                highlightColor = RoseDanger,
+                                iconScale = favBounce.value,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleFavorite()
+                                },
+                            )
+                        }
                         BottomPlayerToolButton(
                             icon = Icons.Default.Speed,
                             label = if (abs(normalSpeed - 1f) < 0.01f) "倍速" else "${normalSpeed}x",
@@ -2116,6 +2220,8 @@ private fun BottomPlayerToolButton(
     icon: ImageVector,
     label: String,
     highlighted: Boolean = false,
+    highlightColor: Color = SkyAccent,
+    iconScale: Float = 1f,
     onClick: () -> Unit,
 ) {
     Column(
@@ -2123,20 +2229,24 @@ private fun BottomPlayerToolButton(
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (highlighted) SkyAccent else Color.White,
-            modifier = Modifier.size(22.dp),
+            tint = if (highlighted) highlightColor else Color.White,
+            modifier = Modifier
+                .size(22.dp)
+                .scale(iconScale),
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = label,
-            color = if (highlighted) SkyAccent else Color(0xFFD1D7E3),
+            color = if (highlighted) highlightColor else Color(0xFFD1D7E3),
             fontSize = 11.sp,
             fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }

@@ -355,6 +355,7 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
 
     private val _localMediaMetaMap = MutableStateFlow<Map<String, LocalMediaMetaEntity>>(emptyMap())
     private var metadataIndexJob: Job? = null
+    private val pendingPositionSaveJobs = mutableMapOf<String, Job>()
 
     private val _biometricEnabled = MutableStateFlow(container.keyManager.isBiometricEnabled())
     val biometricEnabled: StateFlow<Boolean> = _biometricEnabled.asStateFlow()
@@ -818,15 +819,20 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
     }
 
     fun resetPlaybackPosition(id: String) {
+        pendingPositionSaveJobs.remove("vault:$id")?.cancel()
         viewModelScope.launch {
             container.repository.savePlaybackPosition(id, 0L, 0L)
         }
     }
 
     fun resetUnifiedPlaybackPosition(item: UnifiedLibraryItem) {
+        val vault = item.vaultEntity
+        val seal = item.sealFile
+        when {
+            vault != null -> pendingPositionSaveJobs.remove("vault:${vault.id}")?.cancel()
+            seal != null -> pendingPositionSaveJobs.remove("seal:${seal.path}")?.cancel()
+        }
         viewModelScope.launch {
-            val vault = item.vaultEntity
-            val seal = item.sealFile
             when {
                 vault != null -> container.repository.savePlaybackPosition(vault.id, 0L, 0L)
                 seal != null -> container.preferences.saveLocalPlaybackProgress(seal.path, 0L, 0L)
@@ -835,8 +841,12 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
     }
 
     fun saveSealPlaybackPosition(path: String, positionMs: Long, durationMs: Long) {
-        viewModelScope.launch {
+        val jobKey = "seal:$path"
+        pendingPositionSaveJobs.remove(jobKey)?.cancel()
+        pendingPositionSaveJobs[jobKey] = viewModelScope.launch {
+            kotlinx.coroutines.delay(220L)
             container.preferences.saveLocalPlaybackProgress(path, positionMs, durationMs)
+            pendingPositionSaveJobs.remove(jobKey)
         }
     }
 
@@ -1021,8 +1031,12 @@ class VaultViewModel(val container: AppContainer) : ViewModel() {
     }
 
     fun savePlaybackPosition(id: String, positionMs: Long, durationMs: Long) {
-        viewModelScope.launch {
+        val jobKey = "vault:$id"
+        pendingPositionSaveJobs.remove(jobKey)?.cancel()
+        pendingPositionSaveJobs[jobKey] = viewModelScope.launch {
+            kotlinx.coroutines.delay(220L)
             container.repository.savePlaybackPosition(id, positionMs, durationMs)
+            pendingPositionSaveJobs.remove(jobKey)
         }
     }
 

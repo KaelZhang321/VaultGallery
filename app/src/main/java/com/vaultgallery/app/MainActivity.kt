@@ -383,10 +383,13 @@ class MainActivity : FragmentActivity() {
                             }
                         }
 
-                        // Keep status & nav bar icons crisp over the fullscreen black TikTok feed
+                        // Keep status & nav bar icons crisp over the fullscreen black TikTok feed and media viewers
                         LaunchedEffect(useDarkTheme, currentRoute) {
                             val controller = WindowCompat.getInsetsController(window, window.decorView)
-                            val darkBars = useDarkTheme || currentRoute == "feed"
+                            val isDarkFullscreenRoute = currentRoute == "feed" ||
+                                currentRoute?.startsWith("viewer/") == true ||
+                                currentRoute?.startsWith("seal_viewer/") == true
+                            val darkBars = useDarkTheme || isDarkFullscreenRoute
                             controller.isAppearanceLightStatusBars = !darkBars
                             controller.isAppearanceLightNavigationBars = !darkBars
                         }
@@ -568,7 +571,14 @@ class MainActivity : FragmentActivity() {
                                         )
                                     },
                                 ) { _ ->
-                                    NavHost(navController = navController, startDestination = "grid") {
+                                    NavHost(
+                                        navController = navController,
+                                        startDestination = "grid",
+                                        enterTransition = { fadeIn(animationSpec = tween(180)) },
+                                        exitTransition = { fadeOut(animationSpec = tween(160)) },
+                                        popEnterTransition = { fadeIn(animationSpec = tween(160)) },
+                                        popExitTransition = { fadeOut(animationSpec = tween(160)) },
+                                    ) {
                                         composable("grid") {
                                             VaultGridScreen(
                                                 items = filteredLibraryItems,
@@ -685,6 +695,7 @@ class MainActivity : FragmentActivity() {
                                             onToggleAutoScrollNext = { viewModel.setFeedAutoScrollNext(it) },
                                             onToggleFillScreen = { viewModel.setFeedFillScreen(it) },
                                             onToggleFavorite = { viewModel.toggleUnifiedFavorite(it) },
+                                            onSetFavorite = { item, fav -> viewModel.setUnifiedFavorite(item, fav) },
                                             onImportSealToVault = { sealFile ->
                                                 viewModel.importSealFilesToVault(
                                                     items = listOf(sealFile),

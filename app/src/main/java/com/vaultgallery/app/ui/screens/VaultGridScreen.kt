@@ -1816,7 +1816,7 @@ private fun ContinueWatchingCard(
                         .aspectRatio(16f / 9f)
                         .background(colors.thumbnailPlaceholder),
                 ) {
-                    val model: Any? = remember(item.key) {
+                    val model: Any? = remember(item.key, item.vaultEntity?.thumbVersion) {
                         val vault = item.vaultEntity
                         val seal = item.sealFile
                         when {
@@ -2000,6 +2000,14 @@ private fun VaultVideoListCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // Left 16:9 thumbnail box
+            val thumbModel = remember(item.id, item.thumbVersion) {
+                if (thumbFile.exists()) {
+                    VaultEncryptedImage(
+                        file = thumbFile,
+                        versionKey = item.thumbVersion.toLong() * 31L + thumbFile.lastModified(),
+                    )
+                } else null
+            }
             Box(
                 modifier = Modifier
                     .width(136.dp)
@@ -2007,12 +2015,9 @@ private fun VaultVideoListCard(
                     .clip(RoundedCornerShape(12.dp))
                     .background(colors.thumbnailPlaceholder),
             ) {
-                if (thumbFile.exists()) {
+                if (thumbModel != null) {
                     AsyncImage(
-                        model = VaultEncryptedImage(
-                            file = thumbFile,
-                            versionKey = item.thumbVersion.toLong() * 31L + thumbFile.lastModified(),
-                        ),
+                        model = thumbModel,
                         imageLoader = imageLoader,
                         contentDescription = item.originalName,
                         contentScale = ContentScale.Crop,
@@ -2189,6 +2194,14 @@ private fun VaultMediaTile(
     modifier: Modifier = Modifier,
 ) {
     val colors = VaultTheme.colors
+    val thumbModel = remember(item.id, item.thumbVersion) {
+        if (thumbFile.exists()) {
+            VaultEncryptedImage(
+                file = thumbFile,
+                versionKey = item.thumbVersion.toLong() * 31L + thumbFile.lastModified(),
+            )
+        } else null
+    }
     Box(
         modifier = modifier
             .aspectRatio(aspectRatio)
@@ -2200,12 +2213,9 @@ private fun VaultMediaTile(
                 shape = RoundedCornerShape(14.dp),
             )
     ) {
-        if (thumbFile.exists()) {
+        if (thumbModel != null) {
             AsyncImage(
-                model = VaultEncryptedImage(
-                            file = thumbFile,
-                            versionKey = item.thumbVersion.toLong() * 31L + thumbFile.lastModified(),
-                        ),
+                model = thumbModel,
                 imageLoader = imageLoader,
                 contentDescription = item.originalName,
                 contentScale = ContentScale.Crop,

@@ -1,16 +1,22 @@
 package com.vaultgallery.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CloudDownload
@@ -33,6 +39,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -46,13 +53,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import com.vaultgallery.app.AppContainer
@@ -184,14 +196,9 @@ fun MediaViewerScreen(
                 onUpdateSubtitleBg = onUpdateSubtitleBg,
                 onUpdateSubtitleOutline = onUpdateSubtitleOutline,
                 onDismissGestureHint = onDismissGestureHint,
+                isFavorite = item.isFavorite,
+                onToggleFavorite = { onToggleFavorite(item) },
                 extraTopActions = {
-                    IconButton(onClick = { onToggleFavorite(item) }) {
-                        Icon(
-                            imageVector = if (item.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                            contentDescription = "收藏",
-                            tint = if (item.isFavorite) RoseDanger else Color.White,
-                        )
-                    }
                     Box {
                         IconButton(onClick = { showOverflowMenu = true }) {
                             Icon(Icons.Default.MoreVert, contentDescription = "更多操作", tint = Color.White)
@@ -292,13 +299,6 @@ fun MediaViewerScreen(
                     },
                     actions = {
                         if (item != null) {
-                            IconButton(onClick = { onToggleFavorite(item) }) {
-                                Icon(
-                                    imageVector = if (item.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                    contentDescription = "收藏",
-                                    tint = if (item.isFavorite) RoseDanger else Color.White,
-                                )
-                            }
                             if (fileExistsLocally) {
                                 IconButton(onClick = { onExport(item) }) {
                                     Icon(Icons.Default.IosShare, contentDescription = "导出到系统相册")
@@ -321,6 +321,14 @@ fun MediaViewerScreen(
                         }
                     },
                 )
+            },
+            bottomBar = {
+                if (item != null) {
+                    ViewerBottomFavoriteBar(
+                        isFavorite = item.isFavorite,
+                        onToggleFavorite = { onToggleFavorite(item) },
+                    )
+                }
             },
         ) { innerPadding ->
             Box(
@@ -493,14 +501,9 @@ fun SealMediaViewerScreen(
             onUpdateSubtitleBg = onUpdateSubtitleBg,
             onUpdateSubtitleOutline = onUpdateSubtitleOutline,
             onDismissGestureHint = onDismissGestureHint,
+            isFavorite = item.isFavorite,
+            onToggleFavorite = { onToggleFavorite(item) },
             extraTopActions = {
-                IconButton(onClick = { onToggleFavorite(item) }) {
-                    Icon(
-                        imageVector = if (item.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                        contentDescription = "喜欢",
-                        tint = if (item.isFavorite) RoseDanger else Color.White,
-                    )
-                }
                 IconButton(onClick = { showImportDialog = true }) {
                     Icon(Icons.Default.EnhancedEncryption, contentDescription = "加密移入保险箱", tint = SkyAccent)
                 }
@@ -526,13 +529,6 @@ fun SealMediaViewerScreen(
                         }
                     },
                     actions = {
-                        IconButton(onClick = { onToggleFavorite(item) }) {
-                            Icon(
-                                imageVector = if (item.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                contentDescription = "喜欢",
-                                tint = if (item.isFavorite) RoseDanger else Color.White,
-                            )
-                        }
                         IconButton(onClick = { showImportDialog = true }) {
                             Icon(Icons.Default.EnhancedEncryption, contentDescription = "加密移入保险箱", tint = SkyAccent)
                         }
@@ -540,6 +536,12 @@ fun SealMediaViewerScreen(
                             Icon(Icons.Default.Delete, contentDescription = "删除", tint = RoseDanger)
                         }
                     },
+                )
+            },
+            bottomBar = {
+                ViewerBottomFavoriteBar(
+                    isFavorite = item.isFavorite,
+                    onToggleFavorite = { onToggleFavorite(item) },
                 )
             },
         ) { innerPadding ->
@@ -709,6 +711,56 @@ private fun ZoomableEncryptedPhoto(
                     translationY = offset.y,
                 ),
         )
+    }
+}
+
+@Composable
+private fun ViewerBottomFavoriteBar(
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color.Black.copy(alpha = 0.72f))
+            .navigationBarsPadding()
+            .padding(vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = if (isFavorite) RoseDanger.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.12f),
+            border = BorderStroke(
+                1.dp,
+                if (isFavorite) RoseDanger.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.18f),
+            ),
+            modifier = Modifier
+                .clip(RoundedCornerShape(24.dp))
+                .clickable {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleFavorite()
+                },
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 22.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                    contentDescription = if (isFavorite) "已喜欢" else "喜欢",
+                    tint = if (isFavorite) RoseDanger else Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = if (isFavorite) "已喜欢" else "喜欢",
+                    color = if (isFavorite) RoseDanger else Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
     }
 }
 

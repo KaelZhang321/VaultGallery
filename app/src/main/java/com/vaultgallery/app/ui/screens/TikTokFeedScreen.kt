@@ -12,6 +12,7 @@ import android.util.Log
 import android.view.LayoutInflater
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -39,6 +40,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -89,6 +91,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -104,6 +107,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -113,6 +117,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -158,6 +163,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 /**
@@ -195,6 +201,9 @@ fun TikTokFeedScreen(
     onToggleAutoScrollNext: (Boolean) -> Unit,
     onToggleFillScreen: (Boolean) -> Unit,
     onToggleFavorite: (UnifiedVideoItem) -> Unit,
+    onSetFavorite: (UnifiedVideoItem, Boolean) -> Unit = { item, fav ->
+        if (item.isFavorite != fav) onToggleFavorite(item)
+    },
     onImportSealToVault: (SealMediaFile) -> Unit,
     onOpenFullPlayer: (UnifiedVideoItem) -> Unit,
     onRequestAllFilesPermission: () -> Unit,
@@ -642,7 +651,7 @@ fun TikTokFeedScreen(
                             }
                         },
                         onToggleFavorite = { onToggleFavorite(item) },
-                        onEnsureFavorite = { if (!item.isFavorite) onToggleFavorite(item) },
+                        onEnsureFavorite = { onSetFavorite(item, true) },
                         onToggleShuffle = {
                             val next = !shuffleMode
                             if (next) shuffleSeed = Random.nextInt()
@@ -867,10 +876,18 @@ private fun TikTokVideoPage(
 ) {
     val haptic = LocalHapticFeedback.current
     var isFastForwarding by remember(item.key) { mutableStateOf(false) }
-    var showDoubleTapHeart by remember { mutableStateOf(false) }
+    var heartBurstSeq by remember(item.key) { mutableLongStateOf(0L) }
+    val heartBursts = remember(item.key) { mutableStateListOf<DoubleTapHeartBurst>() }
     var isDraggingSlider by remember { mutableStateOf(false) }
     var dragSliderFraction by remember { mutableFloatStateOf(0f) }
     var spriteFrames by remember(item.key) { mutableStateOf<List<Bitmap>>(emptyList()) }
+
+    val latestIsActivePage by rememberUpdatedState(isActivePage)
+    val latestLongPressSpeed by rememberUpdatedState(longPressSpeed)
+    val latestBaseSpeed by rememberUpdatedState(baseSpeed)
+    val latestOnToggleImmersive by rememberUpdatedState(onToggleImmersive)
+    val latestOnEnsureFavorite by rememberUpdatedState(onEnsureFavorite)
+    val latestOnTempSpeedChange by rememberUpdatedState(onTempSpeedChange)
 
     // Lazily generate scrub preview sprite frames ONLY when the user actually starts scrubbing
     LaunchedEffect(isActivePage, isDraggingSlider, item.key) {
@@ -909,13 +926,6 @@ private fun TikTokVideoPage(
         animationSpec = tween(durationMillis = 110),
         label = "videoRevealAlpha",
     )
-
-    LaunchedEffect(showDoubleTapHeart) {
-        if (showDoubleTapHeart) {
-            delay(650L)
-            showDoubleTapHeart = false
-        }
-    }
 
     Box(
         modifier = Modifier
@@ -1012,32 +1022,42 @@ private fun TikTokVideoPage(
             )
         }
 
-        // Layer 3: Fullscreen gesture canvas (single tap toggles immersive clean screen, double tap ❤️, long press 2x)
+        // Layer 3: Fullscreen gesture canvas (single tap toggles immersive clean screen, double tap ❤️ at tap position, long press 2x)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(item.key, isActivePage, longPressSpeed, baseSpeed) {
+                .pointerInput(item.key) {
                     detectTapGestures(
                         onTap = {
-                            onToggleImmersive()
+                            latestOnToggleImmersive()
                         },
-                        onDoubleTap = {
+                        onDoubleTap = { tapOffset ->
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            showDoubleTapHeart = true
-                            onEnsureFavorite()
+                            heartBurstSeq += 1L
+                            if (heartBursts.size >= 8) {
+                                heartBursts.removeAt(0)
+                            }
+                            heartBursts.add(
+                                DoubleTapHeartBurst(
+                                    id = heartBurstSeq,
+                                    offset = tapOffset,
+                                    rotationDeg = Random.nextFloat() * 32f - 16f,
+                                )
+                            )
+                            latestOnEnsureFavorite()
                         },
                         onLongPress = {
-                            if (isActivePage) {
+                            if (latestIsActivePage) {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 isFastForwarding = true
-                                onTempSpeedChange(longPressSpeed)
+                                latestOnTempSpeedChange(latestLongPressSpeed)
                             }
                         },
                         onPress = {
                             tryAwaitRelease()
                             if (isFastForwarding) {
                                 isFastForwarding = false
-                                onTempSpeedChange(baseSpeed)
+                                latestOnTempSpeedChange(latestBaseSpeed)
                             }
                         },
                     )
@@ -1196,29 +1216,14 @@ private fun TikTokVideoPage(
             }
         }
 
-        // Double-tap animated heart burst
-        val heartScale by animateFloatAsState(
-            targetValue = if (showDoubleTapHeart) 1.15f else 0.2f,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessMedium,
-            ),
-            label = "heartScale",
-        )
-        AnimatedVisibility(
-            visible = showDoubleTapHeart,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.Center),
-        ) {
-            Icon(
-                imageVector = Icons.Default.Favorite,
-                contentDescription = null,
-                tint = RoseDanger,
-                modifier = Modifier
-                    .size(96.dp)
-                    .scale(heartScale),
-            )
+        // Double-tap animated heart bursts right at tap coordinates (supports rapid multi-taps)
+        heartBursts.forEach { burst ->
+            key(burst.id) {
+                DoubleTapHeartBurstOverlay(
+                    burst = burst,
+                    onFinished = { heartBursts.removeAll { it.id == burst.id } },
+                )
+            }
         }
 
         // Right-side unified TikTok Action Rail (hidden when immersive clean screen OR scrubbing slider)
@@ -1235,11 +1240,25 @@ private fun TikTokVideoPage(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(if (oneHandedMode) 9.dp else 12.dp),
             ) {
+                val favBounce = remember { Animatable(1f) }
+                LaunchedEffect(item.isFavorite) {
+                    if (item.isFavorite) {
+                        favBounce.snapTo(0.8f)
+                        favBounce.animateTo(
+                            targetValue = 1f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMedium,
+                            ),
+                        )
+                    }
+                }
                 TikTokActionButton(
                     icon = if (item.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                     label = if (item.isFavorite) "已喜欢" else "喜欢",
                     tint = if (item.isFavorite) RoseDanger else Color.White,
                     highlightBg = item.isFavorite,
+                    iconScale = favBounce.value,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onToggleFavorite()
@@ -1660,6 +1679,7 @@ private fun TikTokActionButton(
     label: String,
     tint: Color,
     highlightBg: Boolean = false,
+    iconScale: Float = 1f,
     onClick: () -> Unit,
 ) {
     Column(
@@ -1682,7 +1702,9 @@ private fun TikTokActionButton(
                 imageVector = icon,
                 contentDescription = label,
                 tint = tint,
-                modifier = Modifier.size(23.dp),
+                modifier = Modifier
+                    .size(23.dp)
+                    .scale(iconScale),
             )
         }
         Spacer(modifier = Modifier.height(2.dp))
@@ -1693,6 +1715,74 @@ private fun TikTokActionButton(
             fontWeight = FontWeight.Medium,
         )
     }
+}
+
+private data class DoubleTapHeartBurst(
+    val id: Long,
+    val offset: Offset,
+    val rotationDeg: Float,
+)
+
+@Composable
+private fun DoubleTapHeartBurstOverlay(
+    burst: DoubleTapHeartBurst,
+    onFinished: () -> Unit,
+) {
+    val scale = remember(burst.id) { Animatable(0.35f) }
+    val alpha = remember(burst.id) { Animatable(1f) }
+    val floatUpPx = remember(burst.id) { Animatable(0f) }
+    val heartSizeDp = 96.dp
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val halfHeartPx = with(density) { (heartSizeDp / 2).toPx() }
+    val risePx = with(density) { 54.dp.toPx() }
+
+    LaunchedEffect(burst.id) {
+        launch {
+            scale.animateTo(
+                targetValue = 1.18f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium,
+                ),
+            )
+            scale.animateTo(
+                targetValue = 1.0f,
+                animationSpec = tween(durationMillis = 120),
+            )
+        }
+        delay(260L)
+        launch {
+            floatUpPx.animateTo(
+                targetValue = -risePx,
+                animationSpec = tween(durationMillis = 420),
+            )
+        }
+        alpha.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 420),
+        )
+        onFinished()
+    }
+
+    Icon(
+        imageVector = Icons.Default.Favorite,
+        contentDescription = null,
+        tint = RoseDanger,
+        modifier = Modifier
+            .offset {
+                IntOffset(
+                    x = (burst.offset.x - halfHeartPx).roundToInt(),
+                    y = (burst.offset.y - halfHeartPx + floatUpPx.value).roundToInt(),
+                )
+            }
+            .size(heartSizeDp)
+            .graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+                rotationZ = burst.rotationDeg
+                this.alpha = alpha.value
+            },
+    )
 }
 
 @Composable
