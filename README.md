@@ -20,7 +20,7 @@
 
 <br/>
 
-**[⬇️ 直接下载最新 APK（v3.1.0 · arm64-v8a）](https://github.com/KaelZhang321/VaultGallery/releases/latest/download/VaultGallery-v3.1.0-arm64-v8a.apk)** &nbsp;·&nbsp; **[📦 前往 Releases 页面](https://github.com/KaelZhang321/VaultGallery/releases/latest)** &nbsp;·&nbsp; **[🌐 访问项目官网](https://kaelzhang321.github.io/VaultGallery/)** &nbsp;·&nbsp; **[❤️ 爱发电赞助](https://ifdian.net/a/kaelzhang)**
+**[⬇️ 直接下载最新 APK（v3.1.1 · arm64-v8a）](https://github.com/KaelZhang321/VaultGallery/releases/latest/download/VaultGallery-v3.1.1-arm64-v8a.apk)** &nbsp;·&nbsp; **[📦 前往 Releases 页面](https://github.com/KaelZhang321/VaultGallery/releases/latest)** &nbsp;·&nbsp; **[🌐 访问项目官网](https://kaelzhang321.github.io/VaultGallery/)** &nbsp;·&nbsp; **[❤️ 爱发电赞助](https://ifdian.net/a/kaelzhang)**
 
 </div>
 
@@ -30,7 +30,7 @@
 
 | 版本 | 架构 | 最低系统 | 下载链接 |
 | :--- | :--- | :--- | :--- |
-| **v3.1.0 (Latest)** | `arm64-v8a` | Android 8.0+ (API 26+) | **[⬇️ VaultGallery-v3.1.0-arm64-v8a.apk](https://github.com/KaelZhang321/VaultGallery/releases/latest/download/VaultGallery-v3.1.0-arm64-v8a.apk)** · [全部历史版本 & SHA-256 校验](https://github.com/KaelZhang321/VaultGallery/releases/latest) |
+| **v3.1.1 (Latest)** | `arm64-v8a` | Android 8.0+ (API 26+) | **[⬇️ VaultGallery-v3.1.1-arm64-v8a.apk](https://github.com/KaelZhang321/VaultGallery/releases/latest/download/VaultGallery-v3.1.1-arm64-v8a.apk)** · [全部历史版本 & SHA-256 校验](https://github.com/KaelZhang321/VaultGallery/releases/latest) |
 
 > **安装提示**：首次侧载安装需在系统设置中允许浏览器/文件管理器「安装未知应用」；升级安装请直接覆盖安装，**切勿先卸载**，以免清除本地加密私密库数据。
 
