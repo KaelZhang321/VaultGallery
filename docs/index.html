@@ -18,7 +18,7 @@
   <link rel="alternate" hreflang="x-default" href="https://kaelzhang321.github.io/VaultGallery/">
   <meta property="og:title" content="VaultGallery v3.1 — Zero-Plaintext Encrypted Android Vault × Offline Vision AI" data-zh-content="VaultGallery v3.1 — 零明文加密 Android 私密影库 × 离线视觉 AI">
   <meta property="og:description" content="AES-256-GCM zero-plaintext chunked encryption · 250 ms vertical feed start-up · SigLIP 2 offline search that jumps to the second · lossless FFmpeg trimming · WebDAV/NAS &amp; one-time-PIN LAN transfer" data-zh-content="AES-256-GCM 零明文分块加密 · 250ms 极速起播沉浸刷 · SigLIP 2 本地搜片空降秒数 · FFmpeg 无损剪辑 · WebDAV/NAS &amp; 局域网一次性 PIN 互传">
-  <meta property="og:image" content="https://kaelzhang321.github.io/VaultGallery/screenshots/hero-banner.png">
+  <meta property="og:image" content="https://kaelzhang321.github.io/VaultGallery/screenshots/en/hero-banner.png">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://kaelzhang321.github.io/VaultGallery/">
   <meta property="og:locale" content="en_US">
@@ -404,6 +404,8 @@
       margin: 0 auto 14px;
       max-width: 268px;
     }
+    /* English screenshots are 9:16, Chinese originals are 10:21 */
+    html[lang="en"] .shot-frame { aspect-ratio: 9 / 16; }
     .shot-frame img {
       width: 100%;
       height: 100%;
@@ -753,7 +755,8 @@
 
         <div class="hero-visual">
           <img
-            src="screenshots/hero-banner.png"
+            src="screenshots/en/hero-banner.png"
+            data-zh-src="screenshots/hero-banner.png"
             alt="VaultGallery v3.1 overview: encrypted library, vertical feed, offline AI and multi-cloud / LAN transfer"
             data-zh-alt="VaultGallery v3.1 加密影库、沉浸刷、离线 AI 与多云局域网互传全景预览"
             width="1520"
@@ -861,78 +864,84 @@
 
         <div class="shots-grid">
           <button class="shot-card reveal" type="button"
-            data-src="screenshots/01-vault-library.png"
+            data-src="screenshots/en/01-vault-library.png"
+            data-zh-data-src="screenshots/01-vault-library.png"
             data-title="1. Encrypted Library"
             data-zh-data-title="1. 加密影库（Library）"
             data-desc="The continue-watching row collapses as you scroll, pinch to switch between 1–4 columns, bulk add/remove tags and clean filenames, and open the current filter in the vertical feed in one tap."
             data-zh-data-desc="续播栏上滑自动收纳、双指缩放 1–4 列网格、批量追加/移除标签与文件名清洗、一键进入当前筛选沉浸刷。">
             <div class="shot-frame">
-              <img src="screenshots/01-vault-library.png" alt="Encrypted library screen" data-zh-alt="加密影库界面" width="800" height="1680" loading="lazy">
+              <img src="screenshots/en/01-vault-library.png" data-zh-src="screenshots/01-vault-library.png" alt="Encrypted library screen" data-zh-alt="加密影库界面" width="800" height="1680" loading="lazy">
             </div>
             <div class="shot-title" data-zh="加密影库（Library）">Encrypted Library</div>
             <div class="shot-desc" data-zh="统一聚合保险箱与隐藏目录 · 批量整理工作台">Vault and hidden folders in one place · bulk organizer</div>
           </button>
 
           <button class="shot-card reveal" type="button"
-            data-src="screenshots/02-tiktok-feed.png"
+            data-src="screenshots/en/02-tiktok-feed.png"
+            data-zh-data-src="screenshots/02-tiktok-feed.png"
             data-title="2. Vertical Feed"
             data-zh-data-title="2. 沉浸刷（Vertical Feed）"
             data-desc="One shared ExoPlayer + TextureView switches sources without flicker. Scope the feed by #tag, folder or unfinished videos, double-tap to like, scrub with in-memory encrypted sprite previews and go distraction-free."
             data-zh-data-desc="单共享 ExoPlayer + TextureView 零闪烁切源，支持按 #标签 / 文件夹 / 未看完定刷、双击喜欢、拖拽内存加密雪碧图预览与清屏纯享。">
             <div class="shot-frame">
-              <img src="screenshots/02-tiktok-feed.png" alt="Vertical feed screen" data-zh-alt="沉浸刷界面" width="800" height="1680" loading="lazy">
+              <img src="screenshots/en/02-tiktok-feed.png" data-zh-src="screenshots/02-tiktok-feed.png" alt="Vertical feed screen" data-zh-alt="沉浸刷界面" width="800" height="1680" loading="lazy">
             </div>
             <div class="shot-title" data-zh="沉浸刷（Vertical Feed）">Vertical Feed</div>
             <div class="shot-desc" data-zh="250ms 极速起播 · 硬解复用 · 定向连刷">250 ms start · decoder reuse · scoped binge</div>
           </button>
 
           <button class="shot-card reveal" type="button"
-            data-src="screenshots/03-downloader-cookies.png"
+            data-src="screenshots/en/03-downloader-cookies.png"
+            data-zh-data-src="screenshots/03-downloader-cookies.png"
             data-title="3. Fast Downloader &amp; Cookie Dashboard"
             data-zh-data-title="3. 高速下载 &amp; 多站点 Cookie 看板"
             data-desc="Monitor cookie expiry for X / Douyin / YouTube / Bilibili / TikTok, queue multiple links at once, pull with 16-thread aria2c, auto-encrypt into the vault and sync bilingual subtitles."
             data-zh-data-desc="监控 X / 抖音 / YouTube / B站 / TikTok Cookie 过期状态，支持多行链接批量入队、aria2c 16线程拉取、自动加密入库与双语字幕同步。">
             <div class="shot-frame">
-              <img src="screenshots/03-downloader-cookies.png" alt="Fast downloader and cookie dashboard" data-zh-alt="高速下载与 Cookie 看板" width="800" height="1680" loading="lazy">
+              <img src="screenshots/en/03-downloader-cookies.png" data-zh-src="screenshots/03-downloader-cookies.png" alt="Fast downloader and cookie dashboard" data-zh-alt="高速下载与 Cookie 看板" width="800" height="1680" loading="lazy">
             </div>
             <div class="shot-title" data-zh="高速下载 &amp; Cookie 看板">Downloader &amp; Cookie Dashboard</div>
             <div class="shot-desc" data-zh="多站点凭证过期预警 · 自动打标 · 加密双语字幕">Credential expiry alerts · auto-tags · encrypted bilingual subtitles</div>
           </button>
 
           <button class="shot-card reveal" type="button"
-            data-src="screenshots/04-local-ai-center.png"
+            data-src="screenshots/en/04-local-ai-center.png"
+            data-zh-data-src="screenshots/04-local-ai-center.png"
             data-title="4. Offline Local AI Center (SigLIP 2)"
             data-zh-data-title="4. 离线本地 AI 智能中心（SigLIP 2）"
             data-desc="On-device SigLIP 2 ONNX 768-dim multilingual visual retrieval. Each hit offers top-3 timestamp jump capsules; suggested tags support confidence filtering and one-tap bulk approval."
             data-zh-data-desc="端侧 SigLIP 2 ONNX 768 维多语言视觉检索，命中视频提供 Top-3 独立秒数空降胶囊；建议标签支持置信度筛选与按标签一键批采纳。">
             <div class="shot-frame">
-              <img src="screenshots/04-local-ai-center.png" alt="Offline local AI center" data-zh-alt="离线本地 AI 智能中心" width="800" height="1680" loading="lazy">
+              <img src="screenshots/en/04-local-ai-center.png" data-zh-src="screenshots/04-local-ai-center.png" alt="Offline local AI center" data-zh-alt="离线本地 AI 智能中心" width="800" height="1680" loading="lazy">
             </div>
             <div class="shot-title" data-zh="离线本地 AI（SigLIP 2）">Offline Local AI (SigLIP 2)</div>
             <div class="shot-desc" data-zh="中英语义搜片空降秒数 · 建议标签批量审核">Chinese / English semantic search · bulk tag review</div>
           </button>
 
           <button class="shot-card reveal" type="button"
-            data-src="screenshots/05-ffmpeg-toolbox.png"
+            data-src="screenshots/en/05-ffmpeg-toolbox.png"
+            data-zh-data-src="screenshots/05-ffmpeg-toolbox.png"
             data-title="5. Cinema Player &amp; FFmpeg Workbench"
             data-zh-data-title="5. 影院播放器 &amp; FFmpeg 本地工作台"
             data-desc="A full-featured gesture player plus a zero-size-increase FFmpeg workbench: lossless stream-copy trimming, 1080p/720p HEVC compression and high-bitrate M4A audio extraction."
             data-zh-data-desc="全功能手势播放器叠加零包体增量 FFmpeg 工作台：无损流拷贝裁剪、1080p/720p HEVC 瘦身压制及高码率 M4A 音频提取。">
             <div class="shot-frame">
-              <img src="screenshots/05-ffmpeg-toolbox.png" alt="Cinema player and FFmpeg workbench" data-zh-alt="影院播放器与 FFmpeg 工作台" width="800" height="1680" loading="lazy">
+              <img src="screenshots/en/05-ffmpeg-toolbox.png" data-zh-src="screenshots/05-ffmpeg-toolbox.png" alt="Cinema player and FFmpeg workbench" data-zh-alt="影院播放器与 FFmpeg 工作台" width="800" height="1680" loading="lazy">
             </div>
             <div class="shot-title" data-zh="影院播放 &amp; FFmpeg 工作台">Cinema Player &amp; FFmpeg Workbench</div>
             <div class="shot-desc" data-zh="双语字幕自动挂载 · 无损裁剪 · HEVC 瘦身">Auto-attached bilingual subtitles · lossless trim · HEVC compress</div>
           </button>
 
           <button class="shot-card reveal" type="button"
-            data-src="screenshots/06-backup-lan-transfer.png"
+            data-src="screenshots/en/06-backup-lan-transfer.png"
+            data-zh-data-src="screenshots/06-backup-lan-transfer.png"
             data-title="6. WebDAV/NAS Backup &amp; LAN Wi-Fi Transfer"
             data-zh-data-title="6. WebDAV/NAS 备份 &amp; 局域网 Wi-Fi 互传"
             data-desc="Zero-knowledge incremental ciphertext backup to Synology / fnOS / Alist / Jianguoyun (password encrypted by Keystore), plus one-time 6-digit PIN browser drag-and-drop encrypted upload over the LAN."
             data-zh-data-desc="支持群晖/飞牛/Alist/坚果云零知识密文增量备份（Keystore 加密密码），以及一次性 6 位 PIN 局域网浏览器拖拽加密上传。">
             <div class="shot-frame">
-              <img src="screenshots/06-backup-lan-transfer.png" alt="Multi-cloud backup and LAN transfer" data-zh-alt="多云备份与局域网互传" width="800" height="1680" loading="lazy">
+              <img src="screenshots/en/06-backup-lan-transfer.png" data-zh-src="screenshots/06-backup-lan-transfer.png" alt="Multi-cloud backup and LAN transfer" data-zh-alt="多云备份与局域网互传" width="800" height="1680" loading="lazy">
             </div>
             <div class="shot-title" data-zh="WebDAV/NAS &amp; 局域网互传">WebDAV/NAS &amp; LAN Transfer</div>
             <div class="shot-desc" data-zh="硬件加密凭据 · 6位一次性 PIN 无线入库">Hardware-encrypted credentials · one-time PIN wireless import</div>
@@ -1125,7 +1134,7 @@ cd VaultGallery
       </form>
     </div>
     <div class="dialog-img-wrap">
-      <img id="shotPreviewImg" src="screenshots/01-vault-library.png" alt="Full-size screenshot preview" data-zh-alt="界面大图预览" width="800" height="1680" fetchpriority="low">
+      <img id="shotPreviewImg" src="screenshots/en/01-vault-library.png" alt="Full-size screenshot preview" data-zh-alt="界面大图预览" width="800" height="1680" fetchpriority="low">
     </div>
     <p id="shotCaption" class="dialog-caption"></p>
   </dialog>
@@ -1133,7 +1142,7 @@ cd VaultGallery
   <script>
     // 1. Bilingual (English default / 中文) switcher.
     //    English is the markup default; Chinese lives in data-zh / data-zh-<attr> attributes.
-    const I18N_ATTRS = ['alt', 'title', 'aria-label', 'content', 'data-title', 'data-desc'];
+    const I18N_ATTRS = ['alt', 'title', 'aria-label', 'content', 'src', 'data-src', 'data-title', 'data-desc'];
     const I18N = (() => {
       const KEY = 'site-lang';
       const root = document.documentElement;
