@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,12 +9,24 @@
       document.querySelector('meta[name="color-scheme"]').content = localStorage.getItem("color-scheme") ?? "light dark";
     } catch (_) {}
   </script>
-  <title>VaultGallery v3.1 — 零明文加密 Android 私密影库 × 离线视觉 AI</title>
-  <meta name="description" content="VaultGallery 是一款开源 Android 端到端 AES-256-GCM 零明文加密私密影库、专业手势播放器、沉浸刷、离线 SigLIP 2 视觉 AI 搜片、内置 yt-dlp/aria2c/FFmpeg 工作台及 WebDAV/NAS 与局域网无线互传工具。">
-  <meta property="og:title" content="VaultGallery v3.1 — 零明文加密 Android 私密影库 × 离线视觉 AI">
-  <meta property="og:description" content="AES-256-GCM 零明文分块加密 · 250ms 极速起播沉浸刷 · SigLIP 2 本地搜片空降秒数 · FFmpeg 无损剪辑 · WebDAV/NAS & 局域网一次性 PIN 互传">
+  <title data-zh="VaultGallery v3.1 — 零明文加密 Android 私密影库 × 离线视觉 AI">VaultGallery v3.1 — Zero-Plaintext Encrypted Android Vault × Offline Vision AI</title>
+  <meta name="description" content="VaultGallery is an open-source Android private video vault with end-to-end AES-256-GCM zero-plaintext encryption, a pro gesture player, a vertical feed, offline SigLIP 2 AI search, a built-in yt-dlp / aria2c / FFmpeg workbench, and WebDAV/NAS plus LAN wireless transfer." data-zh-content="VaultGallery 是一款开源 Android 端到端 AES-256-GCM 零明文加密私密影库、专业手势播放器、沉浸刷、离线 SigLIP 2 视觉 AI 搜片、内置 yt-dlp/aria2c/FFmpeg 工作台及 WebDAV/NAS 与局域网无线互传工具。">
+  <meta name="theme-color" content="#0B0D12">
+  <link rel="canonical" href="https://kaelzhang321.github.io/VaultGallery/">
+  <link rel="alternate" hreflang="en" href="https://kaelzhang321.github.io/VaultGallery/?lang=en">
+  <link rel="alternate" hreflang="zh-CN" href="https://kaelzhang321.github.io/VaultGallery/?lang=zh">
+  <link rel="alternate" hreflang="x-default" href="https://kaelzhang321.github.io/VaultGallery/">
+  <meta property="og:title" content="VaultGallery v3.1 — Zero-Plaintext Encrypted Android Vault × Offline Vision AI" data-zh-content="VaultGallery v3.1 — 零明文加密 Android 私密影库 × 离线视觉 AI">
+  <meta property="og:description" content="AES-256-GCM zero-plaintext chunked encryption · 250 ms vertical feed start-up · SigLIP 2 offline search that jumps to the second · lossless FFmpeg trimming · WebDAV/NAS &amp; one-time-PIN LAN transfer" data-zh-content="AES-256-GCM 零明文分块加密 · 250ms 极速起播沉浸刷 · SigLIP 2 本地搜片空降秒数 · FFmpeg 无损剪辑 · WebDAV/NAS &amp; 局域网一次性 PIN 互传">
   <meta property="og:image" content="https://kaelzhang321.github.io/VaultGallery/screenshots/hero-banner.png">
   <meta property="og:type" content="website">
+  <meta property="og:url" content="https://kaelzhang321.github.io/VaultGallery/">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"SoftwareApplication","name":"VaultGallery","operatingSystem":"Android 8.0+","applicationCategory":"MultimediaApplication","softwareVersion":"3.1.1","license":"https://www.gnu.org/licenses/gpl-3.0.html","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"downloadUrl":"https://github.com/KaelZhang321/VaultGallery/releases/latest","inLanguage":["en","zh-CN"]}
+  </script>
   <style>
     :root {
       color-scheme: light dark;
@@ -625,32 +637,68 @@
       .metric-label { font-size: 11px; }
       .btn-nav-text { display: none; }
     }
+  
+    /* Accessibility & i18n additions */
+    .skip-link {
+      position: absolute;
+      left: -9999px;
+      top: 8px;
+      z-index: 100;
+      padding: 8px 14px;
+      border-radius: 10px;
+      background: var(--accent);
+      color: #fff;
+      font-weight: 700;
+    }
+    .skip-link:focus { left: 8px; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .lang-btn { min-width: 56px; }
+    .nav-links a { white-space: nowrap; }
+    .install-note {
+      margin: 14px auto 0;
+      max-width: 720px;
+      font-size: 12.5px;
+      color: var(--text-3);
+    }
+    .code-note { margin: 0; font-size: 14px; color: var(--text-2); }
+    .support-section { padding-top: 24px; }
+    .support-panel { text-align: center; padding: 32px 24px; }
+    .support-tag { margin-bottom: 10px; }
+    .support-panel h2 { margin: 0 0 10px; font-size: clamp(22px, 3vw, 28px); }
+    .support-panel p { margin: 0 auto 22px; max-width: 620px; font-size: 14px; color: var(--text-2); }
+    .support-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+    @media (max-width: 640px) {
+      .nav-actions { gap: 6px; }
+      .btn-sm { padding: 8px 10px; }
+    }
   </style>
 </head>
 <body>
+  <a class="skip-link" href="#features" data-zh="跳到主要内容">Skip to main content</a>
   <header class="navbar">
     <div class="container nav-inner">
       <a class="brand" href="#top">
         <span class="brand-mark" aria-hidden="true">🔒</span>
         <span>VaultGallery</span>
-        <span class="brand-ver">v3.1</span>
+        <span class="brand-ver">v3.1.1</span>
       </a>
-      <nav class="nav-links" aria-label="主导航">
-        <a href="#features">核心特性</a>
-        <a href="#screenshots">界面预览</a>
-        <a href="#architecture">系统架构</a>
-        <a href="#performance">性能工程</a>
-        <a href="#quickstart">本地构建</a>
+      <nav class="nav-links" aria-label="Main navigation" data-zh-aria-label="主导航">
+        <a href="#features" data-zh="核心特性">Features</a>
+        <a href="#screenshots" data-zh="界面预览">Screenshots</a>
+        <a href="#architecture" data-zh="系统架构">Architecture</a>
+        <a href="#performance" data-zh="性能工程">Performance</a>
+        <a href="#quickstart" data-zh="本地构建">Build</a>
       </nav>
       <div class="nav-actions">
-        <button id="themeToggle" class="icon-btn" type="button" title="切换浅色/深色主题">
+        <button id="langToggle" class="btn btn-secondary btn-sm lang-btn" type="button" lang="zh-CN" title="切换到中文" data-zh-title="Switch to English" aria-label="切换到中文" data-zh-aria-label="Switch to English">中文</button>
+        <button id="themeToggle" class="icon-btn" type="button" title="Toggle light / dark theme" data-zh-title="切换浅色/深色主题">
           <span class="theme-icon-to-light" aria-hidden="true">☀️</span>
           <span class="theme-icon-to-dark" aria-hidden="true">🌙</span>
-          <span class="sr-only theme-icon-to-light">切换到浅色主题</span>
-          <span class="sr-only theme-icon-to-dark">切换到深色主题</span>
+          <span class="sr-only theme-icon-to-light" data-zh="切换到浅色主题">Switch to light theme</span>
+          <span class="sr-only theme-icon-to-dark" data-zh="切换到深色主题">Switch to dark theme</span>
         </button>
         <a class="btn btn-primary btn-sm" href="https://github.com/KaelZhang321/VaultGallery/releases/latest/download/VaultGallery-v3.1.1-arm64-v8a.apk">
-          <span>⬇️ 下载 APK</span>
+          <span data-zh="⬇️ 下载 APK">⬇️ Download APK</span>
         </a>
         <a class="btn btn-secondary btn-sm" href="https://github.com/KaelZhang321/VaultGallery" target="_blank" rel="noopener noreferrer">
           <span>GitHub</span>
@@ -665,47 +713,49 @@
       <div class="container">
         <div class="hero-eyebrow">🛡️ Android 8.0+ · Kotlin 2.0 · Jetpack Compose · Media3 · GNU GPL-3.0</div>
         <h1>
-          零明文加密私密影库<br>
-          <span class="hero-gradient">× 离线视觉 AI 与媒体工作台</span>
+          <span data-zh="零明文加密私密影库">Zero-Plaintext Encrypted Private Vault</span><br>
+          <span class="hero-gradient" data-zh="× 离线视觉 AI 与媒体工作台">× Offline Vision AI &amp; Media Workbench</span>
         </h1>
-        <p class="hero-sub">
-          专为个人高容量视频收藏打造的开源 Android 应用：AES-256-GCM 64 KiB 分块加密、250ms 极速起播沉浸刷、离线 SigLIP 2 语义搜片空降秒数、内置 yt-dlp / aria2c / FFmpeg 无损工作台，以及 WebDAV/NAS 与局域网一次性 PIN 互传。
+        <p class="hero-sub" data-zh="专为个人高容量视频收藏打造的开源 Android 应用：AES-256-GCM 64 KiB 分块加密、250ms 极速起播沉浸刷、离线 SigLIP 2 语义搜片空降秒数、内置 yt-dlp / aria2c / FFmpeg 无损工作台，以及 WebDAV/NAS 与局域网一次性 PIN 互传。">
+          An open-source Android app built for large personal video collections: AES-256-GCM 64 KiB chunked encryption, a vertical feed that starts playing in 250 ms, offline SigLIP 2 semantic search that jumps to the exact second, a built-in yt-dlp / aria2c / FFmpeg workbench, and WebDAV/NAS plus one-time-PIN LAN transfer.
         </p>
         <div class="hero-cta">
           <a class="btn btn-primary" href="https://github.com/KaelZhang321/VaultGallery/releases/latest/download/VaultGallery-v3.1.1-arm64-v8a.apk">
-            ⬇️ 直接下载 APK (v3.1.1 · arm64)
+            <span data-zh="⬇️ 直接下载 APK (v3.1.1 · arm64)">⬇️ Download APK (v3.1.1 · arm64)</span>
           </a>
           <a class="btn btn-secondary" href="https://github.com/KaelZhang321/VaultGallery/releases/latest" target="_blank" rel="noopener noreferrer">
-            📦 Releases 与 SHA-256
+            <span data-zh="📦 Releases 与 SHA-256">📦 Releases &amp; SHA-256</span>
           </a>
           <a class="btn btn-secondary" href="https://github.com/KaelZhang321/VaultGallery" target="_blank" rel="noopener noreferrer">
-            ⭐ GitHub 源码
+            <span data-zh="⭐ GitHub 源码">⭐ Source on GitHub</span>
           </a>
         </div>
+        <p class="install-note" data-zh="首次侧载需允许「安装未知应用」。升级请直接覆盖安装，切勿先卸载，以免清除本地加密库数据。">First-time sideloading requires allowing “Install unknown apps”. To upgrade, install over the existing app — never uninstall first, or you will lose your local encrypted vault.</p>
 
         <div class="metrics-strip">
           <div class="metric-card">
             <div class="metric-val">~157 ms</div>
-            <div class="metric-label">Pixel 9 Pro XL 实测冷启动</div>
+            <div class="metric-label" data-zh="Pixel 9 Pro XL 实测冷启动">Cold start measured on Pixel 9 Pro XL</div>
           </div>
           <div class="metric-card">
             <div class="metric-val">250 ms</div>
-            <div class="metric-label">本地/加密视频起播缓冲</div>
+            <div class="metric-label" data-zh="本地/加密视频起播缓冲">Start-up buffer for local / encrypted video</div>
           </div>
           <div class="metric-card">
             <div class="metric-val">0 Bytes</div>
-            <div class="metric-label">播放 / 缩略图 / AI 明文落盘</div>
+            <div class="metric-label" data-zh="播放 / 缩略图 / AI 明文落盘">Plaintext written to disk (playback / thumbnails / AI)</div>
           </div>
           <div class="metric-card">
             <div class="metric-val">15 Suites</div>
-            <div class="metric-label">加密 / AI / WebDAV / LAN 单测</div>
+            <div class="metric-label" data-zh="加密 / AI / WebDAV / LAN 单测">Unit tests: crypto / AI / WebDAV / LAN</div>
           </div>
         </div>
 
         <div class="hero-visual">
           <img
             src="screenshots/hero-banner.png"
-            alt="VaultGallery v3.1 加密影库、沉浸刷、离线 AI 与多云局域网互传全景预览"
+            alt="VaultGallery v3.1 overview: encrypted library, vertical feed, offline AI and multi-cloud / LAN transfer"
+            data-zh-alt="VaultGallery v3.1 加密影库、沉浸刷、离线 AI 与多云局域网互传全景预览"
             width="1520"
             height="700"
             fetchpriority="high"
@@ -719,80 +769,81 @@
       <div class="container">
         <div class="sec-head">
           <div class="sec-tag">Core Capabilities</div>
-          <h2>六大核心能力，覆盖下载、加密、AI 检索到跨端流转</h2>
-          <p>所有敏感解密、推理与转码均在设备私有内存或临时沙箱内完成，绝不向外部服务器上传任何明文。</p>
+          <h2 data-zh="六大核心能力，覆盖下载、加密、AI 检索到跨端流转">Six core capabilities, from downloading and encryption to AI search and cross-device transfer</h2>
+          <p data-zh="所有敏感解密、推理与转码均在设备私有内存或临时沙箱内完成，绝不向外部服务器上传任何明文。">All sensitive decryption, inference and transcoding happen in private device memory or a temporary sandbox. No plaintext is ever uploaded to an external server.</p>
         </div>
 
         <div class="bento-grid">
           <article class="feature-card reveal">
             <div class="feature-icon" aria-hidden="true">🔐</div>
-            <h3>零明文分块加密保险箱（VLT1）</h3>
-            <p>每文件独立派生 256-bit 密钥、64 KiB 分块 AES-256-GCM 认证加密；支持 PBKDF2 21 万次信封密钥、生物识别与后台宽限期、诱饵分库、桌面图标伪装及 30 天加密回收站。</p>
+            <h3 data-zh="零明文分块加密保险箱（VLT1）">Zero-plaintext chunked encrypted vault (VLT1)</h3>
+            <p data-zh="每文件独立派生 256-bit 密钥、64 KiB 分块 AES-256-GCM 认证加密；支持 PBKDF2 21 万次信封密钥、生物识别与后台宽限期、诱饵分库、桌面图标伪装及 30 天加密回收站。">A unique 256-bit key per file and 64 KiB-chunked AES-256-GCM authenticated encryption. Includes a PBKDF2 (210k iterations) envelope key, biometric unlock with a background grace period, a decoy vault, launcher-icon disguise and a 30-day encrypted trash.</p>
             <div class="chip-row">
               <span class="chip">AES-256-GCM</span>
               <span class="chip">8-Chunk RAM LRU</span>
               <span class="chip">FLAG_SECURE</span>
-              <span class="chip">诱饵空间</span>
+              <span class="chip" data-zh="诱饵空间">Decoy space</span>
             </div>
           </article>
 
           <article class="feature-card reveal">
             <div class="feature-icon" aria-hidden="true">✨</div>
-            <h3>离线 SigLIP 2 视觉 AI &amp; 相似去重</h3>
-            <p>按需下载 SHA-256 校验的 SigLIP 2 INT8 ONNX 模型（含纯 Kotlin SentencePiece 分词），支持中英文自然语言搜片并直达 Top-3 命中秒数；内置 5 帧 dHash 感知哈希去重。</p>
+            <h3 data-zh="离线 SigLIP 2 视觉 AI &amp; 相似去重">Offline SigLIP 2 vision AI &amp; duplicate finder</h3>
+            <p data-zh="按需下载 SHA-256 校验的 SigLIP 2 INT8 ONNX 模型（含纯 Kotlin SentencePiece 分词），支持中英文自然语言搜片并直达 Top-3 命中秒数；内置 5 帧 dHash 感知哈希去重。">Download the SHA-256-verified SigLIP 2 INT8 ONNX model on demand (with a pure-Kotlin SentencePiece tokenizer), search videos in Chinese or English natural language and jump straight to the top-3 matching seconds. Built-in 5-frame dHash perceptual deduplication.</p>
             <div class="chip-row">
               <span class="chip">SigLIP 2 768d</span>
-              <span class="chip">多时间点空降</span>
-              <span class="chip">批量标签采纳</span>
-              <span class="chip">dHash 去重</span>
+              <span class="chip" data-zh="多时间点空降">Multi-timestamp jump</span>
+              <span class="chip" data-zh="批量标签采纳">Bulk tag approval</span>
+              <span class="chip" data-zh="dHash 去重">dHash dedup</span>
             </div>
           </article>
 
           <article class="feature-card reveal">
             <div class="feature-icon" aria-hidden="true">🎬</div>
-            <h3>零闪烁沉浸刷 &amp; 影院手势播放器</h3>
-            <p>单共享 ExoPlayer + TextureView 提前预载并复用硬件解码管线；支持按标签/文件夹/AI 搜索/未看完定刷；影院模式提供 A-B 复读、时间书签、双语字幕内存挂载与音频增益。</p>
+            <h3 data-zh="零闪烁沉浸刷 &amp; 影院手势播放器">Flicker-free vertical feed &amp; gesture cinema player</h3>
+            <p data-zh="单共享 ExoPlayer + TextureView 提前预载并复用硬件解码管线；支持按标签/文件夹/AI 搜索/未看完定刷，双击任意位置即可喜欢；影院模式提供 A-B 复读、时间书签、双语字幕内存挂载与音频增益。">One shared ExoPlayer + TextureView pre-loads and reuses the hardware decoder pipeline. Scope the feed by tag, folder, AI search or unfinished videos, and double-tap anywhere to like. Cinema mode adds A-B repeat, time bookmarks, in-memory bilingual subtitles and audio boost.</p>
             <div class="chip-row">
-              <span class="chip">250ms 秒开</span>
-              <span class="chip">硬解复用</span>
-              <span class="chip">A-B 复读</span>
-              <span class="chip">加密字幕 .sub</span>
+              <span class="chip" data-zh="250ms 秒开">250 ms start</span>
+              <span class="chip" data-zh="硬解复用">Decoder reuse</span>
+              <span class="chip" data-zh="双击喜欢">Double-tap like</span>
+              <span class="chip" data-zh="A-B 复读">A-B repeat</span>
+              <span class="chip" data-zh="加密字幕 .sub">Encrypted .sub subtitles</span>
             </div>
           </article>
 
           <article class="feature-card reveal">
             <div class="feature-icon" aria-hidden="true">⚡</div>
-            <h3>高速下载器 &amp; 多站点 Cookie 看板</h3>
-            <p>集成 yt-dlp（内置抖音修复版）与 aria2c 16 线程 + HLS 并发分片；支持分享秒下、剪贴板自动嗅探、多行批量粘贴、来源自动打标（#X/#抖音/#YouTube/#B站）与凭证过期预警。</p>
+            <h3 data-zh="高速下载器 &amp; 多站点 Cookie 看板">Fast downloader &amp; multi-site cookie dashboard</h3>
+            <p data-zh="集成 yt-dlp（内置抖音修复版）与 aria2c 16 线程 + HLS 并发分片；支持分享秒下、剪贴板自动嗅探、多行批量粘贴、来源自动打标（#X/#抖音/#YouTube/#B站）与凭证过期预警。">Integrates yt-dlp (with a bundled Douyin fix) and aria2c with 16 threads plus concurrent HLS fragments. Share-to-download, clipboard sniffing, multi-line batch paste, automatic source tags (#X / #Douyin / #YouTube / #Bilibili) and credential-expiry warnings.</p>
             <div class="chip-row">
-              <span class="chip">aria2c 16线程</span>
-              <span class="chip">剪贴板嗅探</span>
-              <span class="chip">自动打标</span>
-              <span class="chip">Cookie 监控</span>
+              <span class="chip" data-zh="aria2c 16线程">aria2c 16 threads</span>
+              <span class="chip" data-zh="剪贴板嗅探">Clipboard sniffer</span>
+              <span class="chip" data-zh="自动打标">Auto-tagging</span>
+              <span class="chip" data-zh="Cookie 监控">Cookie monitor</span>
             </div>
           </article>
 
           <article class="feature-card reveal">
             <div class="feature-icon" aria-hidden="true">✂️</div>
-            <h3>FFmpeg 离线视频工作台</h3>
-            <p>直接复用 APK 已内置的 <code>libffmpeg.so</code>，零额外体积增量提供关键帧无损流拷贝裁剪（<code>-c copy</code>）、1080p/720p H.265/H.264 瘦身压制及 192k M4A 纯音频提取。</p>
+            <h3 data-zh="FFmpeg 离线视频工作台">Offline FFmpeg video workbench</h3>
+            <p data-zh="直接复用 APK 已内置的 <code>libffmpeg.so</code>，零额外体积增量提供关键帧无损流拷贝裁剪（<code>-c copy</code>）、1080p/720p H.265/H.264 瘦身压制及 192k M4A 纯音频提取。">Reuses the <code>libffmpeg.so</code> already bundled in the APK, adding zero size. Lossless keyframe stream-copy trimming (<code>-c copy</code>), 1080p/720p H.265/H.264 compression and 192k M4A audio extraction.</p>
             <div class="chip-row">
-              <span class="chip">无损裁剪</span>
-              <span class="chip">HEVC 瘦身</span>
-              <span class="chip">提取 M4A</span>
-              <span class="chip">零包体增量</span>
+              <span class="chip" data-zh="无损裁剪">Lossless trim</span>
+              <span class="chip" data-zh="HEVC 瘦身">HEVC compress</span>
+              <span class="chip" data-zh="提取 M4A">Extract M4A</span>
+              <span class="chip" data-zh="零包体增量">Zero size increase</span>
             </div>
           </article>
 
           <article class="feature-card reveal">
             <div class="feature-icon" aria-hidden="true">☁️</div>
-            <h3>多云零知识备份 &amp; 局域网互传</h3>
-            <p>同时支持 Google Drive <code>appDataFolder</code> 与 WebDAV / NAS（群晖 / 飞牛 / Alist / 坚果云，Keystore 加密凭据）；内置纯 Kotlin 局域网 Wi-Fi 服务，一次性 6 位 PIN 拖拽加密入库。</p>
+            <h3 data-zh="多云零知识备份 &amp; 局域网互传">Multi-cloud zero-knowledge backup &amp; LAN transfer</h3>
+            <p data-zh="同时支持 Google Drive <code>appDataFolder</code> 与 WebDAV / NAS（群晖 / 飞牛 / Alist / 坚果云，Keystore 加密凭据）；内置纯 Kotlin 局域网 Wi-Fi 服务，一次性 6 位 PIN 拖拽加密入库。">Supports both Google Drive <code>appDataFolder</code> and WebDAV / NAS (Synology / fnOS / Alist / Jianguoyun, credentials encrypted by Keystore). A built-in pure-Kotlin Wi-Fi server lets you drag files in over the LAN with a one-time 6-digit PIN and encrypt them on arrival.</p>
             <div class="chip-row">
               <span class="chip">WebDAV / NAS</span>
               <span class="chip">Google Drive</span>
-              <span class="chip">6位一次性 PIN</span>
-              <span class="chip">离开即停服</span>
+              <span class="chip" data-zh="6位一次性 PIN">One-time 6-digit PIN</span>
+              <span class="chip" data-zh="离开即停服">Stops when you leave</span>
             </div>
           </article>
         </div>
@@ -804,75 +855,87 @@
       <div class="container">
         <div class="sec-head">
           <div class="sec-tag">Interface Gallery</div>
-          <h2>Cinema Obsidian 2.0 界面预览</h2>
-          <p>点击任意界面卡片即可查看大图（支持点击遮罩或按 Esc 键轻关闭）。全套展示图均采用隐私脱敏示例内容。</p>
+          <h2 data-zh="Cinema Obsidian 2.0 界面预览">Cinema Obsidian 2.0 interface preview</h2>
+          <p data-zh="点击任意界面卡片即可查看大图（支持点击遮罩或按 Esc 键轻关闭）。全套展示图均采用隐私脱敏示例内容。">Click any card to view it full size (click the backdrop or press Esc to close). All screenshots use anonymized sample content.</p>
         </div>
 
         <div class="shots-grid">
           <button class="shot-card reveal" type="button"
             data-src="screenshots/01-vault-library.png"
-            data-title="1. 加密影库（Library）"
-            data-desc="续播栏上滑自动收纳、双指缩放 1–4 列网格、批量追加/移除标签与文件名清洗、一键进入当前筛选沉浸刷。">
+            data-title="1. Encrypted Library"
+            data-zh-data-title="1. 加密影库（Library）"
+            data-desc="The continue-watching row collapses as you scroll, pinch to switch between 1–4 columns, bulk add/remove tags and clean filenames, and open the current filter in the vertical feed in one tap."
+            data-zh-data-desc="续播栏上滑自动收纳、双指缩放 1–4 列网格、批量追加/移除标签与文件名清洗、一键进入当前筛选沉浸刷。">
             <div class="shot-frame">
-              <img src="screenshots/01-vault-library.png" alt="加密影库界面" width="800" height="1680" loading="lazy">
+              <img src="screenshots/01-vault-library.png" alt="Encrypted library screen" data-zh-alt="加密影库界面" width="800" height="1680" loading="lazy">
             </div>
-            <div class="shot-title">加密影库（Library）</div>
-            <div class="shot-desc">统一聚合保险箱与隐藏目录 · 批量整理工作台</div>
+            <div class="shot-title" data-zh="加密影库（Library）">Encrypted Library</div>
+            <div class="shot-desc" data-zh="统一聚合保险箱与隐藏目录 · 批量整理工作台">Vault and hidden folders in one place · bulk organizer</div>
           </button>
 
           <button class="shot-card reveal" type="button"
             data-src="screenshots/02-tiktok-feed.png"
-            data-title="2. 沉浸刷（Vertical Feed）"
-            data-desc="单共享 ExoPlayer + TextureView 零闪烁切源，支持按 #标签 / 文件夹 / 未看完定刷、拖拽内存加密雪碧图预览与清屏纯享。">
+            data-title="2. Vertical Feed"
+            data-zh-data-title="2. 沉浸刷（Vertical Feed）"
+            data-desc="One shared ExoPlayer + TextureView switches sources without flicker. Scope the feed by #tag, folder or unfinished videos, double-tap to like, scrub with in-memory encrypted sprite previews and go distraction-free."
+            data-zh-data-desc="单共享 ExoPlayer + TextureView 零闪烁切源，支持按 #标签 / 文件夹 / 未看完定刷、双击喜欢、拖拽内存加密雪碧图预览与清屏纯享。">
             <div class="shot-frame">
-              <img src="screenshots/02-tiktok-feed.png" alt="沉浸刷界面" width="800" height="1680" loading="lazy">
+              <img src="screenshots/02-tiktok-feed.png" alt="Vertical feed screen" data-zh-alt="沉浸刷界面" width="800" height="1680" loading="lazy">
             </div>
-            <div class="shot-title">沉浸刷（Vertical Feed）</div>
-            <div class="shot-desc">250ms 极速起播 · 硬解复用 · 定向连刷</div>
+            <div class="shot-title" data-zh="沉浸刷（Vertical Feed）">Vertical Feed</div>
+            <div class="shot-desc" data-zh="250ms 极速起播 · 硬解复用 · 定向连刷">250 ms start · decoder reuse · scoped binge</div>
           </button>
 
           <button class="shot-card reveal" type="button"
             data-src="screenshots/03-downloader-cookies.png"
-            data-title="3. 高速下载 & 多站点 Cookie 看板"
-            data-desc="监控 X / 抖音 / YouTube / B站 / TikTok Cookie 过期状态，支持多行链接批量入队、aria2c 16线程拉取、自动加密入库与双语字幕同步。">
+            data-title="3. Fast Downloader &amp; Cookie Dashboard"
+            data-zh-data-title="3. 高速下载 &amp; 多站点 Cookie 看板"
+            data-desc="Monitor cookie expiry for X / Douyin / YouTube / Bilibili / TikTok, queue multiple links at once, pull with 16-thread aria2c, auto-encrypt into the vault and sync bilingual subtitles."
+            data-zh-data-desc="监控 X / 抖音 / YouTube / B站 / TikTok Cookie 过期状态，支持多行链接批量入队、aria2c 16线程拉取、自动加密入库与双语字幕同步。">
             <div class="shot-frame">
-              <img src="screenshots/03-downloader-cookies.png" alt="高速下载与 Cookie 看板" width="800" height="1680" loading="lazy">
+              <img src="screenshots/03-downloader-cookies.png" alt="Fast downloader and cookie dashboard" data-zh-alt="高速下载与 Cookie 看板" width="800" height="1680" loading="lazy">
             </div>
-            <div class="shot-title">高速下载 &amp; Cookie 看板</div>
-            <div class="shot-desc">多站点凭证过期预警 · 自动打标 · 加密双语字幕</div>
+            <div class="shot-title" data-zh="高速下载 &amp; Cookie 看板">Downloader &amp; Cookie Dashboard</div>
+            <div class="shot-desc" data-zh="多站点凭证过期预警 · 自动打标 · 加密双语字幕">Credential expiry alerts · auto-tags · encrypted bilingual subtitles</div>
           </button>
 
           <button class="shot-card reveal" type="button"
             data-src="screenshots/04-local-ai-center.png"
-            data-title="4. 离线本地 AI 智能中心（SigLIP 2）"
-            data-desc="端侧 SigLIP 2 ONNX 768 维多语言视觉检索，命中视频提供 Top-3 独立秒数空降胶囊；建议标签支持置信度筛选与按标签一键批采纳。">
+            data-title="4. Offline Local AI Center (SigLIP 2)"
+            data-zh-data-title="4. 离线本地 AI 智能中心（SigLIP 2）"
+            data-desc="On-device SigLIP 2 ONNX 768-dim multilingual visual retrieval. Each hit offers top-3 timestamp jump capsules; suggested tags support confidence filtering and one-tap bulk approval."
+            data-zh-data-desc="端侧 SigLIP 2 ONNX 768 维多语言视觉检索，命中视频提供 Top-3 独立秒数空降胶囊；建议标签支持置信度筛选与按标签一键批采纳。">
             <div class="shot-frame">
-              <img src="screenshots/04-local-ai-center.png" alt="离线本地 AI 智能中心" width="800" height="1680" loading="lazy">
+              <img src="screenshots/04-local-ai-center.png" alt="Offline local AI center" data-zh-alt="离线本地 AI 智能中心" width="800" height="1680" loading="lazy">
             </div>
-            <div class="shot-title">离线本地 AI（SigLIP 2）</div>
-            <div class="shot-desc">中英语义搜片空降秒数 · 建议标签批量审核</div>
+            <div class="shot-title" data-zh="离线本地 AI（SigLIP 2）">Offline Local AI (SigLIP 2)</div>
+            <div class="shot-desc" data-zh="中英语义搜片空降秒数 · 建议标签批量审核">Chinese / English semantic search · bulk tag review</div>
           </button>
 
           <button class="shot-card reveal" type="button"
             data-src="screenshots/05-ffmpeg-toolbox.png"
-            data-title="5. 影院播放器 & FFmpeg 本地工作台"
-            data-desc="全功能手势播放器叠加零包体增量 FFmpeg 工作台：无损流拷贝裁剪、1080p/720p HEVC 瘦身压制及高码率 M4A 音频提取。">
+            data-title="5. Cinema Player &amp; FFmpeg Workbench"
+            data-zh-data-title="5. 影院播放器 &amp; FFmpeg 本地工作台"
+            data-desc="A full-featured gesture player plus a zero-size-increase FFmpeg workbench: lossless stream-copy trimming, 1080p/720p HEVC compression and high-bitrate M4A audio extraction."
+            data-zh-data-desc="全功能手势播放器叠加零包体增量 FFmpeg 工作台：无损流拷贝裁剪、1080p/720p HEVC 瘦身压制及高码率 M4A 音频提取。">
             <div class="shot-frame">
-              <img src="screenshots/05-ffmpeg-toolbox.png" alt="影院播放器与 FFmpeg 工作台" width="800" height="1680" loading="lazy">
+              <img src="screenshots/05-ffmpeg-toolbox.png" alt="Cinema player and FFmpeg workbench" data-zh-alt="影院播放器与 FFmpeg 工作台" width="800" height="1680" loading="lazy">
             </div>
-            <div class="shot-title">影院播放 &amp; FFmpeg 工作台</div>
-            <div class="shot-desc">双语字幕自动挂载 · 无损裁剪 · HEVC 瘦身</div>
+            <div class="shot-title" data-zh="影院播放 &amp; FFmpeg 工作台">Cinema Player &amp; FFmpeg Workbench</div>
+            <div class="shot-desc" data-zh="双语字幕自动挂载 · 无损裁剪 · HEVC 瘦身">Auto-attached bilingual subtitles · lossless trim · HEVC compress</div>
           </button>
 
           <button class="shot-card reveal" type="button"
             data-src="screenshots/06-backup-lan-transfer.png"
-            data-title="6. WebDAV/NAS 备份 & 局域网 Wi-Fi 互传"
-            data-desc="支持群晖/飞牛/Alist/坚果云零知识密文增量备份（Keystore 加密密码），以及一次性 6 位 PIN 局域网浏览器拖拽加密上传。">
+            data-title="6. WebDAV/NAS Backup &amp; LAN Wi-Fi Transfer"
+            data-zh-data-title="6. WebDAV/NAS 备份 &amp; 局域网 Wi-Fi 互传"
+            data-desc="Zero-knowledge incremental ciphertext backup to Synology / fnOS / Alist / Jianguoyun (password encrypted by Keystore), plus one-time 6-digit PIN browser drag-and-drop encrypted upload over the LAN."
+            data-zh-data-desc="支持群晖/飞牛/Alist/坚果云零知识密文增量备份（Keystore 加密密码），以及一次性 6 位 PIN 局域网浏览器拖拽加密上传。">
             <div class="shot-frame">
-              <img src="screenshots/06-backup-lan-transfer.png" alt="多云备份与局域网互传" width="800" height="1680" loading="lazy">
+              <img src="screenshots/06-backup-lan-transfer.png" alt="Multi-cloud backup and LAN transfer" data-zh-alt="多云备份与局域网互传" width="800" height="1680" loading="lazy">
             </div>
-            <div class="shot-title">WebDAV/NAS &amp; 局域网互传</div>
-            <div class="shot-desc">硬件加密凭据 · 6位一次性 PIN 无线入库</div>
+            <div class="shot-title" data-zh="WebDAV/NAS &amp; 局域网互传">WebDAV/NAS &amp; LAN Transfer</div>
+            <div class="shot-desc" data-zh="硬件加密凭据 · 6位一次性 PIN 无线入库">Hardware-encrypted credentials · one-time PIN wireless import</div>
           </button>
         </div>
       </div>
@@ -883,46 +946,46 @@
       <div class="container">
         <div class="sec-head">
           <div class="sec-tag">Clean Architecture</div>
-          <h2>65 个 Kotlin 源文件 · 12 个清晰解耦模块</h2>
-          <p>全链路围绕「懒加载冷启动」与「零明文落盘」设计，真库与诱饵库在 Room 数据库和文件系统层面物理隔离。</p>
+          <h2 data-zh="65 个 Kotlin 源文件 · 12 个清晰解耦模块">65 Kotlin source files · 12 cleanly decoupled modules</h2>
+          <p data-zh="全链路围绕「懒加载冷启动」与「零明文落盘」设计，真库与诱饵库在 Room 数据库和文件系统层面物理隔离。">The whole pipeline is designed around lazy cold start and zero plaintext on disk. The real and decoy vaults are physically isolated at both the Room database and file-system level.</p>
         </div>
 
         <div class="arch-wrap reveal">
           <div class="arch-layer">
             <div class="arch-layer-title">UI &amp; Navigation Layer · Jetpack Compose + Material 3 (24 files)</div>
             <div class="arch-nodes">
-              <div class="arch-node"><strong>4-Tab 统一工作区</strong><span>影库 · 沉浸刷 · 喜欢 · 下载 + 自适应 NavigationRail</span></div>
-              <div class="arch-node"><strong>手势影院播放器</strong><span>VaultGestureVideoPlayer + 内存加密字幕 + A-B 复读</span></div>
-              <div class="arch-node"><strong>智能与安全中心</strong><span>本地 AI · 去重 · 回收站 · 备份恢复 · 局域网互传</span></div>
+              <div class="arch-node"><strong data-zh="4-Tab 统一工作区">4-tab unified workspace</strong><span data-zh="影库 · 沉浸刷 · 喜欢 · 下载 + 自适应 NavigationRail">Library · Feed · Likes · Downloads + adaptive NavigationRail</span></div>
+              <div class="arch-node"><strong data-zh="手势影院播放器">Gesture cinema player</strong><span data-zh="VaultGestureVideoPlayer + 内存加密字幕 + A-B 复读">VaultGestureVideoPlayer + in-memory encrypted subtitles + A-B repeat</span></div>
+              <div class="arch-node"><strong data-zh="智能与安全中心">Intelligence &amp; security hub</strong><span data-zh="本地 AI · 去重 · 回收站 · 备份恢复 · 局域网互传">Local AI · dedup · trash · backup &amp; restore · LAN transfer</span></div>
             </div>
           </div>
 
           <div class="arch-layer">
             <div class="arch-layer-title">State &amp; Lazy DI Container · VaultViewModel + AppContainer</div>
             <div class="arch-nodes">
-              <div class="arch-node"><strong>全量 by lazy 注入</strong><span>非首屏重型引擎延迟构造，主线程零阻塞</span></div>
-              <div class="arch-node"><strong>统一媒体编排流</strong><span>UnifiedLibrary · Scoped Feed · Clipboard Sniffer</span></div>
-              <div class="arch-node"><strong>安全门控生命周期</strong><span>后台宽限期 · 摇一摇/翻转紧急锁 · 停服清内存</span></div>
+              <div class="arch-node"><strong data-zh="全量 by lazy 注入">Fully lazy injection</strong><span data-zh="非首屏重型引擎延迟构造，主线程零阻塞">Heavy off-screen engines are built on demand, with zero main-thread blocking</span></div>
+              <div class="arch-node"><strong data-zh="统一媒体编排流">Unified media flow</strong><span>UnifiedLibrary · Scoped Feed · Clipboard Sniffer</span></div>
+              <div class="arch-node"><strong data-zh="安全门控生命周期">Security-gated lifecycle</strong><span data-zh="后台宽限期 · 摇一摇/翻转紧急锁 · 停服清内存">Background grace period · shake / flip panic lock · memory wipe on stop</span></div>
             </div>
           </div>
 
           <div class="arch-layer">
             <div class="arch-layer-title">Core Offline Engines · Zero-Plaintext Pipeline</div>
             <div class="arch-nodes">
-              <div class="arch-node"><strong>crypto/ (4)</strong><span>VLT1 分块 AES-256-GCM · ThreadLocal Cipher · PBKDF2</span></div>
-              <div class="arch-node"><strong>media/ (8)</strong><span>VaultExoPlayerFactory · 8-Chunk LRU · FFmpeg 工具箱</span></div>
+              <div class="arch-node"><strong>crypto/ (4)</strong><span>VLT1 chunked AES-256-GCM · ThreadLocal Cipher · PBKDF2</span></div>
+              <div class="arch-node"><strong>media/ (8)</strong><span data-zh="VaultExoPlayerFactory · 8-Chunk LRU · FFmpeg 工具箱">VaultExoPlayerFactory · 8-Chunk LRU · FFmpeg toolbox</span></div>
               <div class="arch-node"><strong>ai/ (5)</strong><span>SigLIP 2 ONNX · SentencePiece · dHash · WorkManager</span></div>
-              <div class="arch-node"><strong>download/ (4)</strong><span>yt-dlp · aria2c 16线程 · Multi-Site Cookie 健康看板</span></div>
-              <div class="arch-node"><strong>cloud/ &amp; transfer/ (8)</strong><span>Google Drive · WebDAV/NAS · LAN HTTP 一次性 PIN</span></div>
+              <div class="arch-node"><strong>download/ (4)</strong><span data-zh="yt-dlp · aria2c 16线程 · Multi-Site Cookie 健康看板">yt-dlp · aria2c 16 threads · multi-site cookie health dashboard</span></div>
+              <div class="arch-node"><strong>cloud/ &amp; transfer/ (8)</strong><span data-zh="Google Drive · WebDAV/NAS · LAN HTTP 一次性 PIN">Google Drive · WebDAV/NAS · LAN HTTP one-time PIN</span></div>
             </div>
           </div>
 
           <div class="arch-layer">
             <div class="arch-layer-title">Persistence · Room v5 (WAL Mode) + DataStore + Private Encrypted Storage</div>
             <div class="arch-nodes">
-              <div class="arch-node"><strong>Room v5 (8 张表)</strong><span>Real / Decoy 物理双库 · WAL 并发读写不阻塞</span></div>
-              <div class="arch-node"><strong>私有加密文件区</strong><span>*.vlt 密文 · *.thm 封面 · *.spr 雪碧图 · *.sub 字幕</span></div>
-              <div class="arch-node"><strong>Android Keystore</strong><span>硬件包裹 VMK 生物识别密文与 WebDAV 凭据</span></div>
+              <div class="arch-node"><strong data-zh="Room v5 (8 张表)">Room v5 (8 tables)</strong><span data-zh="Real / Decoy 物理双库 · WAL 并发读写不阻塞">Real / Decoy dual databases · WAL keeps concurrent reads and writes unblocked</span></div>
+              <div class="arch-node"><strong data-zh="私有加密文件区">Private encrypted file area</strong><span data-zh="*.vlt 密文 · *.thm 封面 · *.spr 雪碧图 · *.sub 字幕">*.vlt ciphertext · *.thm covers · *.spr sprites · *.sub subtitles</span></div>
+              <div class="arch-node"><strong>Android Keystore</strong><span data-zh="硬件包裹 VMK 生物识别密文与 WebDAV 凭据">Hardware-wrapped VMK biometric ciphertext and WebDAV credentials</span></div>
             </div>
           </div>
         </div>
@@ -934,44 +997,49 @@
       <div class="container">
         <div class="sec-head">
           <div class="sec-tag">Performance Engineering</div>
-          <h2>面向大视频库的工程级性能调优</h2>
-          <p>针对冷启动、加密视频起播、沉浸刷切页、高刷列表滚动与多线程下载的实测级优化。</p>
+          <h2 data-zh="面向大视频库的工程级性能调优">Engineering-grade performance tuning for large video libraries</h2>
+          <p data-zh="针对冷启动、加密视频起播、沉浸刷切页、高刷列表滚动、退出播放转场与多线程下载的实测级优化。">Measured optimizations for cold start, encrypted video start-up, feed paging, high-refresh list scrolling, player-exit transitions and multi-threaded downloads.</p>
         </div>
 
         <div class="table-wrap reveal">
           <table>
             <thead>
               <tr>
-                <th>优化模块</th>
-                <th>工程改造方案</th>
-                <th>实测收益</th>
+                <th data-zh="优化模块">Area</th>
+                <th data-zh="工程改造方案">Engineering approach</th>
+                <th data-zh="实测收益">Measured result</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td><strong>冷启动速度</strong></td>
-                <td><code>AppContainer</code> 重型子系统 <code>by lazy</code> + 下载引擎延后 1.5s 预热 + Room WAL + 存储统计 350ms 防抖</td>
+                <td><strong data-zh="冷启动速度">Cold start</strong></td>
+                <td data-zh="<code>AppContainer</code> 重型子系统 <code>by lazy</code> + 下载引擎延后 1.5s 预热 + Room WAL + 存储统计 350ms 防抖"><code>AppContainer</code> heavy subsystems <code>by lazy</code> + download engine warmed up after 1.5 s + Room WAL + 350 ms debounce on storage stats</td>
                 <td><span class="badge-ok">Pixel 9 Pro XL ~157 ms</span></td>
               </tr>
               <tr>
-                <td><strong>视频起播 &amp; 切页</strong></td>
-                <td>统一 <code>VaultExoPlayerFactory</code>（250ms 起播缓冲 + API 31+ 异步 MediaCodec）+ <code>currentPage</code> 提前切源 + 硬解复用</td>
-                <td><span class="badge-ok">首帧延迟降低 50%+</span></td>
+                <td><strong data-zh="视频起播 &amp; 切页">Playback start &amp; paging</strong></td>
+                <td data-zh="统一 <code>VaultExoPlayerFactory</code>（250ms 起播缓冲 + API 31+ 异步 MediaCodec）+ <code>currentPage</code> 提前切源 + 硬解复用">Unified <code>VaultExoPlayerFactory</code> (250 ms start buffer + async MediaCodec on API 31+) + early source switch on <code>currentPage</code> + decoder reuse</td>
+                <td><span class="badge-ok" data-zh="首帧延迟降低 50%+">50%+ lower first-frame latency</span></td>
               </tr>
               <tr>
-                <td><strong>密文解密吞吐</strong></td>
-                <td><code>ThreadLocal</code> Cipher/Mac 复用 + 8 块（512 KiB）RAM LRU 缓存 + 加密流水线零拷贝双缓冲交换</td>
-                <td><span class="badge-ok">消除交错轨重复解密</span></td>
+                <td><strong data-zh="密文解密吞吐">Decryption throughput</strong></td>
+                <td data-zh="<code>ThreadLocal</code> Cipher/Mac 复用 + 8 块（512 KiB）RAM LRU 缓存 + 加密流水线零拷贝双缓冲交换"><code>ThreadLocal</code> Cipher/Mac reuse + 8-chunk (512 KiB) RAM LRU cache + zero-copy double-buffer swap in the encryption pipeline</td>
+                <td><span class="badge-ok" data-zh="消除交错轨重复解密">No repeated decryption of interleaved tracks</span></td>
               </tr>
               <tr>
-                <td><strong>列表与刷片流畅度</strong></td>
-                <td>Coil 直接返回 <code>BitmapDrawable</code>（消除 JPEG 双重编解码）+ <code>RGB_565</code> + 5Hz 进度栏组件隔离重组</td>
-                <td><span class="badge-ok">缩略图显存减半</span></td>
+                <td><strong data-zh="列表与刷片流畅度">List &amp; feed smoothness</strong></td>
+                <td data-zh="Coil 直接返回 <code>BitmapDrawable</code>（消除 JPEG 双重编解码）+ <code>RGB_565</code> + 5Hz 进度栏组件隔离重组">Coil returns <code>BitmapDrawable</code> directly (no double JPEG encode/decode) + <code>RGB_565</code> + 5 Hz progress bar isolated from recomposition</td>
+                <td><span class="badge-ok" data-zh="缩略图显存减半">Half the thumbnail memory</span></td>
               </tr>
               <tr>
-                <td><strong>媒体下载速度</strong></td>
-                <td><code>aria2c</code> 16 线程分片与 HLS <code>--concurrent-fragments</code> 双开 + <code>10M</code> HTTP 分块 + 120ms UI 节流</td>
-                <td><span class="badge-ok">直连与 HLS 全面提速</span></td>
+                <td><strong data-zh="退出播放转场">Player-exit transition</strong></td>
+                <td data-zh="影院播放器改用 <code>TextureView</code> + 退场前异步停止解码并恢复系统栏 + 160ms 轻量转场 + 播放进度延迟合并落库">Cinema player on <code>TextureView</code> + async decoder stop and system-bar restore before exit + 160 ms lightweight transition + debounced playback-position writes</td>
+                <td><span class="badge-ok" data-zh="返回影库无卡顿">Jank-free return to the library</span></td>
+              </tr>
+              <tr>
+                <td><strong data-zh="媒体下载速度">Download speed</strong></td>
+                <td data-zh="<code>aria2c</code> 16 线程分片与 HLS <code>--concurrent-fragments</code> 双开 + <code>10M</code> HTTP 分块 + 120ms UI 节流"><code>aria2c</code> 16-thread segmentation and HLS <code>--concurrent-fragments</code> together + <code>10M</code> HTTP chunks + 120 ms UI throttling</td>
+                <td><span class="badge-ok" data-zh="直连与 HLS 全面提速">Faster direct and HLS downloads</span></td>
               </tr>
             </tbody>
           </table>
@@ -984,50 +1052,49 @@
       <div class="container">
         <div class="sec-head">
           <div class="sec-tag">Build &amp; Self-Host</div>
-          <h2>开箱编译与零密钥云端备份配置</h2>
-          <p>源码仓库不包含任何预置 API Key、OAuth 密钥或签名证书，克隆后即可使用 JDK 17 与 Android SDK 35 编译。</p>
+          <h2 data-zh="开箱编译与零密钥云端备份配置">Build out of the box, back up to the cloud with zero embedded keys</h2>
+          <p data-zh="源码仓库不包含任何预置 API Key、OAuth 密钥或签名证书，克隆后即可使用 JDK 17 与 Android SDK 35 编译。">The repository ships no API keys, OAuth secrets or signing certificates. Clone it and build with JDK 17 and Android SDK 35.</p>
         </div>
 
         <div class="split-grid">
           <div class="code-panel reveal">
-            <h3>🛠️ 本地构建与单元测试</h3>
-            <p style="margin:0;font-size:14px;color:var(--text-2);">需要 JDK 17、Android SDK（compileSdk 35 / minSdk 26）。</p>
+            <h3 data-zh="🛠️ 本地构建与单元测试">🛠️ Local build &amp; unit tests</h3>
+            <p class="code-note" data-zh="需要 JDK 17、Android SDK（compileSdk 35 / minSdk 26）。">Requires JDK 17 and the Android SDK (compileSdk 35 / minSdk 26).</p>
             <pre><code>git clone https://github.com/KaelZhang321/VaultGallery.git
 cd VaultGallery
 
-# 运行全部 15 个单元测试套件
+<span data-zh="# 运行全部 15 个单元测试套件"># Run all 15 unit test suites</span>
 ./gradlew testDebugUnitTest
 
-# 编译 R8 混淆压缩的 Release APK
+<span data-zh="# 编译 R8 混淆压缩的 Release APK"># Build the R8-minified Release APK</span>
 ./gradlew assembleRelease</code></pre>
           </div>
 
           <div class="code-panel reveal">
-            <h3>☁️ 个人多云备份（可选）</h3>
+            <h3 data-zh="☁️ 个人多云备份（可选）">☁️ Personal cloud backup (optional)</h3>
             <ol class="step-list">
-              <li><strong>WebDAV / NAS（推荐）</strong>：进入 App「设置 → 备份与恢复」，填写群晖 / 飞牛 / Alist / 坚果云 WebDAV 地址与密码，测试连接后即可增量加密同步。</li>
-              <li><strong>Google Drive 隐秘目录</strong>：在自建 Google Cloud 项目启用 Drive API、配置 <code>drive.appdata</code> 作用域与本地签名 SHA-1，测试模式免审核即可直连。</li>
-              <li><strong>局域网 Wi-Fi 互传</strong>：手机与电脑连同一 Wi-Fi，进入「设置 → 局域网 Wi-Fi 无线互传」，电脑浏览器输入一次性 6 位 PIN 即可拖拽加密上传。</li>
+              <li data-zh="<strong>WebDAV / NAS（推荐）</strong>：进入 App「设置 → 备份与恢复」，填写群晖 / 飞牛 / Alist / 坚果云 WebDAV 地址与密码，测试连接后即可增量加密同步。"><strong>WebDAV / NAS (recommended)</strong>: open Settings → Backup &amp; Restore in the app, enter your Synology / fnOS / Alist / Jianguoyun WebDAV address and password, test the connection and start incremental encrypted sync.</li>
+              <li data-zh="<strong>Google Drive 隐秘目录</strong>：在自建 Google Cloud 项目启用 Drive API、配置 <code>drive.appdata</code> 作用域与本地签名 SHA-1，测试模式免审核即可直连。"><strong>Google Drive hidden folder</strong>: enable the Drive API in your own Google Cloud project, configure the <code>drive.appdata</code> scope and your local signing SHA-1; testing mode needs no review.</li>
+              <li data-zh="<strong>局域网 Wi-Fi 互传</strong>：手机与电脑连同一 Wi-Fi，进入「设置 → 局域网 Wi-Fi 无线互传」，电脑浏览器输入一次性 6 位 PIN 即可拖拽加密上传。"><strong>LAN Wi-Fi transfer</strong>: connect phone and computer to the same Wi-Fi, open Settings → LAN Wi-Fi Transfer, then enter the one-time 6-digit PIN in your computer’s browser to drag-and-drop encrypted uploads.</li>
             </ol>
           </div>
         </div>
       </div>
     </section>
+
     <!-- Support & Sponsor -->
-    <section id="support" style="padding-top: 24px;">
+    <section id="support" class="support-section">
       <div class="container">
-        <div class="code-panel reveal" style="text-align: center; padding: 32px 24px;">
-          <div class="sec-tag" style="margin-bottom: 10px;">Support Open Source</div>
-          <h2 style="margin: 0 0 10px; font-size: clamp(22px, 3vw, 28px);">永久免费开源 · 用爱发电持续维护</h2>
-          <p style="margin: 0 auto 22px; max-width: 620px; font-size: 14px; color: var(--text-2);">
-            VaultGallery 采用 GNU GPL-3.0 协议，零广告、零付费墙、零追踪。如果它帮到了你，欢迎点亮 GitHub Star，或在爱发电（支持微信 / 支付宝）请作者喝杯咖啡，助力后续新系统适配与离线 AI 体验演进。
-          </p>
-          <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 12px;">
+        <div class="code-panel reveal support-panel">
+          <div class="sec-tag support-tag">Support Open Source</div>
+          <h2 data-zh="永久免费开源 · 用爱发电持续维护">Free and open source forever · maintained out of passion</h2>
+          <p data-zh="VaultGallery 采用 GNU GPL-3.0 协议，零广告、零付费墙、零追踪。如果它帮到了你，欢迎点亮 GitHub Star，或在爱发电（支持微信 / 支付宝）请作者喝杯咖啡，助力后续新系统适配与离线 AI 体验演进。">VaultGallery is licensed under GNU GPL-3.0 with zero ads, zero paywalls and zero tracking. If it helps you, please give it a GitHub Star or buy the author a coffee on Afdian (WeChat / Alipay supported) to support future OS compatibility and offline AI improvements.</p>
+          <div class="support-actions">
             <a class="btn btn-primary" href="https://ifdian.net/a/kaelzhang" target="_blank" rel="noopener noreferrer">
-              ❤️ 爱发电支持作者
+              <span data-zh="❤️ 爱发电支持作者">❤️ Support on Afdian</span>
             </a>
             <a class="btn btn-secondary" href="https://github.com/KaelZhang321/VaultGallery" target="_blank" rel="noopener noreferrer">
-              ⭐ 前往 GitHub 点亮 Star
+              <span data-zh="⭐ 前往 GitHub 点亮 Star">⭐ Star on GitHub</span>
             </a>
           </div>
         </div>
@@ -1037,15 +1104,13 @@ cd VaultGallery
 
   <footer>
     <div class="container footer-inner">
-      <div>
-        <strong>VaultGallery</strong> · GNU GPL v3.0 开源发布 · 仅限个人合法隐私媒体归档与技术学习研究，请妥善保管主密码。
-      </div>
+      <div data-zh="<strong>VaultGallery</strong> · GNU GPL v3.0 开源发布 · 仅限个人合法隐私媒体归档与技术学习研究，请妥善保管主密码。"><strong>VaultGallery</strong> · Released under GNU GPL v3.0 · For lawful personal private-media archiving and technical study only. Keep your master password safe.</div>
       <div class="footer-links">
-        <a href="https://github.com/KaelZhang321/VaultGallery/releases/latest" target="_blank" rel="noopener noreferrer">下载 APK (Releases)</a>
-        <a href="https://ifdian.net/a/kaelzhang" target="_blank" rel="noopener noreferrer">❤️ 赞助支持</a>
+        <a href="https://github.com/KaelZhang321/VaultGallery/releases/latest" target="_blank" rel="noopener noreferrer" data-zh="下载 APK (Releases)">Download APK (Releases)</a>
+        <a href="https://ifdian.net/a/kaelzhang" target="_blank" rel="noopener noreferrer" data-zh="❤️ 赞助支持">❤️ Sponsor</a>
         <a href="https://github.com/KaelZhang321/VaultGallery" target="_blank" rel="noopener noreferrer">GitHub</a>
-        <a href="https://github.com/KaelZhang321/VaultGallery/blob/main/docs/PRD_V3_NEXT_GEN.md" target="_blank" rel="noopener noreferrer">PRD 文档</a>
-        <a href="https://github.com/KaelZhang321/VaultGallery/blob/main/THIRD_PARTY_LICENSES.md" target="_blank" rel="noopener noreferrer">开源许可清单</a>
+        <a href="https://github.com/KaelZhang321/VaultGallery/blob/main/docs/PRD_V3_NEXT_GEN.md" target="_blank" rel="noopener noreferrer" data-zh="PRD 文档">PRD</a>
+        <a href="https://github.com/KaelZhang321/VaultGallery/blob/main/THIRD_PARTY_LICENSES.md" target="_blank" rel="noopener noreferrer" data-zh="开源许可清单">Third-party licenses</a>
         <a href="https://github.com/KaelZhang321/VaultGallery/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">GPL-3.0</a>
       </div>
     </div>
@@ -1054,19 +1119,76 @@ cd VaultGallery
   <!-- Native light-dismiss modal dialog for full-size screenshot preview -->
   <dialog id="shotDialog" closedby="any" aria-labelledby="shotTitle">
     <div class="dialog-head">
-      <h3 id="shotTitle">界面预览</h3>
+      <h3 id="shotTitle" data-zh="界面预览">Screenshot preview</h3>
       <form method="dialog">
-        <button class="icon-btn" type="submit" aria-label="关闭预览">✕</button>
+        <button class="icon-btn" type="submit" aria-label="Close preview" data-zh-aria-label="关闭预览">✕</button>
       </form>
     </div>
     <div class="dialog-img-wrap">
-      <img id="shotPreviewImg" src="screenshots/01-vault-library.png" alt="界面大图预览" width="800" height="1680" fetchpriority="low">
+      <img id="shotPreviewImg" src="screenshots/01-vault-library.png" alt="Full-size screenshot preview" data-zh-alt="界面大图预览" width="800" height="1680" fetchpriority="low">
     </div>
     <p id="shotCaption" class="dialog-caption"></p>
   </dialog>
 
   <script>
-    // 1. Two-state dark/light theme toggle following modern color-scheme <meta> pattern
+    // 1. Bilingual (English default / 中文) switcher.
+    //    English is the markup default; Chinese lives in data-zh / data-zh-<attr> attributes.
+    const I18N_ATTRS = ['alt', 'title', 'aria-label', 'content', 'data-title', 'data-desc'];
+    const I18N = (() => {
+      const KEY = 'site-lang';
+      const root = document.documentElement;
+      const toggle = document.getElementById('langToggle');
+
+      // Remember the English originals once so we can switch back losslessly.
+      document.querySelectorAll('[data-zh]').forEach((el) => { el.dataset.en = el.innerHTML; });
+      I18N_ATTRS.forEach((attr) => {
+        document.querySelectorAll(`[data-zh-${attr}]`).forEach((el) => {
+          el.setAttribute(`data-en-${attr}`, el.getAttribute(attr) ?? '');
+        });
+      });
+
+      const fromUrl = () => {
+        const q = new URLSearchParams(location.search).get('lang');
+        return q === 'zh' || q === 'en' ? q : null;
+      };
+      const stored = () => { try { return localStorage.getItem(KEY); } catch (_) { return null; } };
+
+      const apply = (lang) => {
+        const zh = lang === 'zh';
+        root.lang = zh ? 'zh-CN' : 'en';
+        document.querySelectorAll('[data-zh]').forEach((el) => {
+          el.innerHTML = zh ? el.getAttribute('data-zh') : el.dataset.en;
+        });
+        I18N_ATTRS.forEach((attr) => {
+          document.querySelectorAll(`[data-zh-${attr}]`).forEach((el) => {
+            el.setAttribute(attr, zh ? el.getAttribute(`data-zh-${attr}`) : el.getAttribute(`data-en-${attr}`));
+          });
+        });
+        document.title = zh ? document.querySelector('title').getAttribute('data-zh') : document.querySelector('title').dataset.en;
+        if (toggle) {
+          toggle.textContent = zh ? 'EN' : '中文';
+          toggle.lang = zh ? 'en' : 'zh-CN';
+        }
+      };
+
+      let current = fromUrl() || stored() || 'en';
+      apply(current);
+
+      toggle?.addEventListener('click', () => {
+        current = current === 'en' ? 'zh' : 'en';
+        try { localStorage.setItem(KEY, current); } catch (_) {}
+        const url = new URL(location.href);
+        if (url.searchParams.has('lang')) {
+          url.searchParams.set('lang', current);
+          history.replaceState(null, '', url);
+        }
+        apply(current);
+      });
+
+      return { get lang() { return current; }, t: (en, zh) => (current === 'zh' ? zh : en) };
+    })();
+
+    // 2. Two-state dark/light theme toggle following modern color-scheme <meta> pattern
     (() => {
       const meta = document.querySelector('meta[name="color-scheme"]');
       const toggle = document.getElementById('themeToggle');
@@ -1098,10 +1220,13 @@ cd VaultGallery
         if (e.key === 'color-scheme') {
           meta.content = e.newValue ?? 'light dark';
         }
+        if (e.key === 'site-lang' && e.newValue && e.newValue !== I18N.lang) {
+          location.reload();
+        }
       });
     })();
 
-    // 2. Native <dialog closedby="any"> lightbox with mandatory Safari fallback
+    // 3. Native <dialog closedby="any"> lightbox with mandatory Safari fallback
     (() => {
       const dialog = document.getElementById('shotDialog');
       const titleEl = document.getElementById('shotTitle');
@@ -1110,9 +1235,12 @@ cd VaultGallery
 
       document.querySelectorAll('.shot-card').forEach((btn) => {
         btn.addEventListener('click', () => {
-          titleEl.textContent = btn.dataset.title || '界面预览';
+          const title = btn.dataset.title || I18N.t('Screenshot preview', '界面预览');
+          titleEl.removeAttribute('data-zh');
+          titleEl.textContent = title;
           imgEl.src = btn.dataset.src;
-          imgEl.alt = btn.dataset.title || '界面预览';
+          imgEl.removeAttribute('data-zh-alt');
+          imgEl.alt = title;
           capEl.textContent = btn.dataset.desc || '';
           dialog.showModal();
         });
